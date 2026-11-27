@@ -14,6 +14,7 @@ from .explosions import ExplosionTracker
 from .filter import JunkFilter
 from .geo import dist_to_city_km
 from .llm.base import LLMParser, NoLLM, ParseContext
+from .learning.online import OnlineConformal
 from .models import MessageKind, RawMessage
 from .motion import track_dist_km
 from .parse_rules import RuleParser
@@ -42,6 +43,7 @@ class Pipeline:
                  policy: AlertPolicy | None = None, live: bool = False, send_alerts: bool = True, agent=None,
                  delivery=None):
         self.store = store
+        self.learning = OnlineConformal(store)
         self.delivery = delivery
         self.sender = sender
         self.llm = llm or NoLLM()
@@ -81,6 +83,12 @@ class Pipeline:
     def _stage(self, m: RawMessage, stage: str) -> None:
         if self.live:
             self.store.stage(m.key, stage, time.time(), m.edited_ts or m.ts, m.via)
+
+    def _learn_track(self, track):
+        try:
+            self.learning.observe(track)
+        except Exception:
+            log.exception("online conformal update failed for track %s", track.id)
 
     def _remember(self, m: RawMessage) -> None:
         self.window.append(m)
@@ -147,6 +155,7 @@ class Pipeline:
         touched = self.tracker.update(pr)
         self.map_dirty |= bool(touched)
         for t in touched:
+            self._learn_track(t)
             self.store.save_track(t)
         for obs in pr.targets:
             tid = None
@@ -156,8 +165,8 @@ class Pipeline:
                     break
             self.store.save_observation(m, obs, tid)
 
-        if self.delivery is not None and self.send_alerts and age <= STALE_ALERT_S:
-            self.delivery.update(list(self.tracker.tracks.values()), m.ts)
+        if self.delivery is not None and age <= STALE_ALERT_S:
+            self.delivery.update(list(self.tracker.tracks.values()), m.ts, send_alerts=self.send_alerts)
         for t in (touched if age <= STALE_ALERT_S and self.delivery is None else []):
             d = self.alerts.evaluate(t, m.ts)
             if d is None:
@@ -329,9 +338,10 @@ class Pipeline:
     async def _apply_commit(self, c, ts: int, age: float) -> None:
         self.map_dirty |= c.changed
         for t in c.touched:
+            self._learn_track(t)
             self.store.save_track(t)
-        if self.delivery is not None and self.send_alerts and age <= STALE_ALERT_S:
-            self.delivery.update(list(self.tracker.tracks.values()), ts)
+        if self.delivery is not None and age <= STALE_ALERT_S:
+            self.delivery.update(list(self.tracker.tracks.values()), ts, send_alerts=self.send_alerts)
         for t in (c.touched if age <= STALE_ALERT_S and self.delivery is None else []):
             if t.closed:
                 continue

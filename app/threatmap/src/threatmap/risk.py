@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import json
 import math
 from dataclasses import dataclass
 from datetime import datetime, time
@@ -13,6 +12,8 @@ import h3
 
 from .config import DATA_DIR
 from .geo import haversine_km
+from .learning.online import bounded_scale, offline_scale
+from .learning.policy import COST_LOSS, policies
 from .population import PopulationGrid
 from .tracker import Track
 from .users import User
@@ -82,23 +83,25 @@ class AddressRisk:
 
 
 class RiskModel:
-    def __init__(self, data_dir: Path = DATA_DIR):
+    def __init__(self, data_dir: Path = DATA_DIR, store=None):
         self.data_dir = Path(data_dir)
-        calibration = json.loads((self.data_dir / "aci_ellipse.json").read_text())
-        if calibration["target_coverage"] != 0.9:
-            raise ValueError("expected 90 percent calibration")
-        self.scale = next(run["scale_90"] for run in calibration["aci"] if run["gamma"] == 0.005)
-        if not math.isfinite(self.scale) or self.scale <= 0:
-            raise ValueError("invalid conformal scale")
+        self.store = store
+        self.offline_scale = offline_scale(self.data_dir)
         with (self.data_dir / "risk_prior_h3r7.csv").open(encoding="utf-8") as stream:
             self.prior = {row["h3"]: row for row in csv.DictReader(stream)}
         self.population = PopulationGrid.load(self.data_dir / "ghsl_chernihiv_1km.npz")
 
+    @property
+    def scale(self):
+        state = self.store.learning_state("conformal", {}) if self.store is not None else {}
+        return bounded_scale(state.get("scale", self.offline_scale), self.offline_scale)
+
     def ellipse(self, track: Track, r0: float = 10.0) -> dict:
         ellipse = warning_ellipse(track, r0)
+        scale = self.scale
         for axis in ("semi_major_km", "semi_minor_km", "along_heading_km", "cross_heading_km"):
-            ellipse[axis] *= self.scale
-        ellipse["conformal_scale"] = self.scale
+            ellipse[axis] *= scale
+        ellipse["conformal_scale"] = scale
         return ellipse
 
     def people_in_zone(self, ellipse: dict) -> int | None:
@@ -112,7 +115,7 @@ class RiskModel:
         return self.population.people_in_zone(ellipse) if self.population is not None else None
 
     def evaluate(self, track: Track, subscriber: User, now: int, ellipse: dict | None = None,
-                 people: int | None = None) -> AddressRisk:
+                 people: int | None = None, policy=None) -> AddressRisk:
         if track.last is None or subscriber.latitude is None or subscriber.longitude is None:
             return AddressRisk(False, None, "low", False)
         ellipse = ellipse or self.ellipse(track)
@@ -120,7 +123,10 @@ class RiskModel:
         eta = address_eta(track, subscriber.latitude, subscriber.longitude)
         cell = h3.latlng_to_cell(subscriber.latitude, subscriber.longitude, 7)
         prior_tier = self.prior.get(cell, {}).get("tier", "low")
-        send = tier_allows(subscriber.sensitivity, inside, eta, prior_tier)
+        policy = policy or policies(self.store)[0]
+        ratio = policy.threshold(subscriber.sensitivity) / COST_LOSS[subscriber.sensitivity]
+        policy_eta = tuple(value * ratio for value in eta) if eta is not None else None
+        send = tier_allows(subscriber.sensitivity, inside, policy_eta, prior_tier)
         if in_quiet_hours(subscriber, now) and (eta is None or eta[1] > 10):
             send = False
         return AddressRisk(inside, eta, prior_tier, send, people)

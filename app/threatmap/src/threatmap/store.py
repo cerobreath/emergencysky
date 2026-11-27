@@ -3,7 +3,10 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 log = logging.getLogger(__name__)
 
@@ -130,6 +133,23 @@ CREATE TABLE confirmation_events (
 ALTER TABLE subscriber_deliveries ADD COLUMN warned_ts INTEGER;
 UPDATE subscriber_deliveries SET warned_ts=updated_ts WHERE ended=0;
 """
+MIGRATIONS[10] = """
+CREATE TABLE learning_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE model_changes (
+    id TEXT PRIMARY KEY, ts INTEGER NOT NULL, type TEXT NOT NULL, event TEXT NOT NULL
+);
+CREATE INDEX ix_model_changes_type_ts ON model_changes(type, ts);
+CREATE TABLE learning_predictions (track_id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE learning_feedback (
+    track_id INTEGER NOT NULL, point_key TEXT NOT NULL, ts INTEGER NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY(track_id, point_key)
+);
+CREATE INDEX ix_learning_feedback_ts ON learning_feedback(ts);
+CREATE TABLE learning_shadow (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE INDEX ix_learning_shadow_ts ON learning_shadow(ts);
+CREATE TABLE learning_outcomes (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE INDEX ix_learning_outcomes_ts ON learning_outcomes(ts);
+"""
 SCHEMA_VERSION = max(MIGRATIONS)
 
 
@@ -139,6 +159,7 @@ def _j(x) -> str:
 
 class Store:
     def __init__(self, path: str | Path):
+        self.path = str(path)
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path))
@@ -171,6 +192,36 @@ class Store:
 
     def commit(self) -> None:
         self.db.commit()
+
+    @contextmanager
+    def learning_transaction(self):
+        self.db.execute("SAVEPOINT learning_write")
+        try:
+            yield
+        except BaseException:
+            self.db.execute("ROLLBACK TO learning_write")
+            self.db.execute("RELEASE learning_write")
+            raise
+        self.db.execute("RELEASE learning_write")
+
+    def learning_state(self, key: str, default=None):
+        row = self.db.execute("SELECT value FROM learning_state WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def save_learning_state(self, key: str, value) -> None:
+        self.db.execute("INSERT OR REPLACE INTO learning_state VALUES (?,?)",
+                        (key, json.dumps(value, ensure_ascii=False, allow_nan=False)))
+
+    def model_change(self, kind: str, ts: int, data: dict, subject: str = "learning") -> dict:
+        event = {
+            "specversion": "1.0", "id": str(uuid4()), "source": "threatmap",
+            "type": f"ua.chernihiv.model.{kind}.v1", "subject": subject,
+            "time": datetime.fromtimestamp(ts, timezone.utc).isoformat(),
+            "datacontenttype": "application/json", "data": data,
+        }
+        payload = json.dumps(event, ensure_ascii=False, allow_nan=False)
+        self.db.execute("INSERT INTO model_changes VALUES (?,?,?,?)", (event["id"], ts, event["type"], payload))
+        return event
 
     def delivery(self, chat_id: int, track_id: int):
         return self.db.execute(

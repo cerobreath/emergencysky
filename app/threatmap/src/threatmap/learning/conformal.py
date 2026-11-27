@@ -28,12 +28,14 @@ class AdaptiveConformal:
     def coverage(self):
         return 1 - self.misses / self.evaluated if self.evaluated else None
 
-    def update(self, score):
+    def update(self, score, scale=None):
         if not isfinite(score) or score < 0:
             raise ValueError("conformity scores must be finite and nonnegative")
+        if scale is not None and (not isfinite(scale) or scale <= 0):
+            raise ValueError("prediction scale must be finite and positive")
         miss = None
-        if len(self.history) >= self.warmup:
-            miss = score > self.scale
+        if scale is not None or len(self.history) >= self.warmup:
+            miss = score > (self.scale if scale is None else scale)
             self.evaluated += 1
             self.misses += int(miss)
             self.alpha += self.gamma * (self.target_miss - miss)

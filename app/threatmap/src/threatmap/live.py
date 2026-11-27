@@ -3,17 +3,51 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from datetime import datetime, time as day_time, timedelta
 
 from .analytics import budget_exceeded, budget_share, budget_tier, cost_report, day_window, stats_report
 from .bot import ADMIN_CMDS, MAP_VIEWS, Broadcast, Photo, Sender, TelegramBot, map_keyboard, menu_keyboard
 from .config import Settings
 from .llm.base import make_llm
+from .learning.harvest import KYIV
+from .learning.job import run_daily
 from .pipeline import Pipeline
 from .sources.userbot import UserbotSource
 from .store import Store
 from .users import User, Users
 
 log = logging.getLogger(__name__)
+
+
+def next_learning_run(now):
+    local = datetime.fromtimestamp(now, KYIV)
+    scheduled = datetime.combine(local.date(), day_time(4), KYIV)
+    if scheduled.timestamp() <= now:
+        scheduled = datetime.combine(local.date() + timedelta(days=1), day_time(4), KYIV)
+    return scheduled.timestamp()
+
+
+def learn_database(path, now):
+    store = Store(path)
+    try:
+        return run_daily(store, now)
+    finally:
+        store.db.close()
+
+
+async def _daily_learning(pipe):
+    due = next_learning_run(time.time())
+    while True:
+        delay = due - time.time()
+        if delay > 0:
+            await asyncio.sleep(min(60, delay))
+            continue
+        try:
+            result = await asyncio.to_thread(learn_database, pipe.store.path, int(time.time()))
+            log.info("daily learning: %s", result)
+        except Exception:
+            log.exception("daily learning failed")
+        due = next_learning_run(time.time())
 
 
 async def _health(pipe: Pipeline, bot: Sender, src: UserbotSource, s: Settings) -> None:
@@ -316,9 +350,8 @@ async def run_live(s: Settings) -> int:
     }
 
     tasks = [src.run(), _health(pipe, notes, src, s), _live_map(pipe, bot, users, frames, notes),
-             pipe.delivery.queue.run()]
-    if s.alerts_enabled:
-        tasks.append(pipe.delivery.watch(pipe.tracker))
+             pipe.delivery.queue.run(), _daily_learning(pipe),
+             pipe.delivery.watch(pipe.tracker, send_alerts=s.alerts_enabled)]
     menu = list(MENU)
     menu.append(("settings", "Чутливість і тихі години"))
     if not s.agent_enabled:

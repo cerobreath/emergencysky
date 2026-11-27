@@ -3,12 +3,47 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import json
+import os
 import sys
 from pathlib import Path
 
 from .analytics import cost_report, day_window, month_window, stats_report
 from .config import ROOT, Settings
 from .store import Store
+
+
+def learning_db():
+    if os.environ.get("AGENT_ENABLED", "0").lower() in {"1", "true", "yes"}:
+        return os.environ.get("AGENT_DB_PATH", "var/agent.sqlite3")
+    return os.environ.get("DB_PATH", "var/threatmap.sqlite3")
+
+
+def cmd_learn(a) -> int:
+    from .learning.harvest import timestamp
+    from .learning.job import run_daily
+
+    store = Store(a.db)
+    try:
+        result = run_daily(store, timestamp(a.as_of) if a.as_of else None, a.ova, a.news_dir)
+        print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+    finally:
+        store.db.close()
+    return 0
+
+
+def cmd_model_rollback(a) -> int:
+    import time
+
+    from .learning.policy import rollback
+
+    store = Store(a.db)
+    try:
+        result = rollback(store, int(time.time()))
+        print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+    finally:
+        store.db.close()
+    return 0 if result["rolled_back"] else 1
 
 
 def cmd_backtest(a) -> int:
@@ -175,6 +210,19 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     ap = argparse.ArgumentParser(prog="threatmap")
     sub = ap.add_subparsers(dest="cmd", required=True)
+
+    learn = sub.add_parser("learn", help="daily local learning and shadow promotion gate; no network calls")
+    learn.add_argument("--db", default=learning_db())
+    learn.add_argument("--as-of", help="ISO timestamp; train on the previous 90 complete Kyiv days")
+    learn.add_argument("--ova", help="local strike_events_ova CSV")
+    learn.add_argument("--news-dir", help="local news JSONL directory")
+    learn.set_defaults(func=cmd_learn)
+
+    model = sub.add_parser("model", help="manage the active alert tier policy")
+    model_commands = model.add_subparsers(dest="model_command", required=True)
+    rollback = model_commands.add_parser("rollback", help="restore the previous production policy")
+    rollback.add_argument("--db", default=learning_db())
+    rollback.set_defaults(func=cmd_model_rollback)
 
     from .demo import cmd_demo, parse_subscriber
 
