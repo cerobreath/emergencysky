@@ -122,6 +122,14 @@ CREATE TABLE subscriber_deliveries (
 );
 CREATE INDEX ix_subscribers_h3 ON bot_users(h3_r10) WHERE active=1;
 """
+MIGRATIONS[9] = """
+CREATE TABLE confirmation_events (
+    event_utc TEXT NOT NULL, area TEXT NOT NULL, event TEXT NOT NULL,
+    PRIMARY KEY(event_utc, area)
+);
+ALTER TABLE subscriber_deliveries ADD COLUMN warned_ts INTEGER;
+UPDATE subscriber_deliveries SET warned_ts=updated_ts WHERE ended=0;
+"""
 SCHEMA_VERSION = max(MIGRATIONS)
 
 
@@ -173,11 +181,29 @@ class Store:
                       ended: bool, fingerprint: str, ts: int) -> None:
         with self.db:
             self.db.execute(
-                "INSERT OR REPLACE INTO subscriber_deliveries VALUES (?,?,?,?,?,?,?)",
-                (chat_id, track_id, message_id, revision, int(ended), fingerprint, ts),
+                "INSERT INTO subscriber_deliveries "
+                "(chat_id,track_id,message_id,revision,ended,fingerprint,updated_ts,warned_ts) "
+                "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,track_id) DO UPDATE SET "
+                "message_id=excluded.message_id,revision=excluded.revision,ended=excluded.ended,"
+                "fingerprint=excluded.fingerprint,updated_ts=excluded.updated_ts,"
+                "warned_ts=COALESCE(excluded.warned_ts,subscriber_deliveries.warned_ts)",
+                (chat_id, track_id, message_id, revision, int(ended), fingerprint, ts, None if ended else ts),
             )
             if revision == 1:
                 self.db.execute("UPDATE bot_users SET last_alert_ts=? WHERE chat_id=?", (ts, chat_id))
+
+    def confirmation(self, event_utc: str, area: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT event FROM confirmation_events WHERE event_utc=? AND area=?", (event_utc, area),
+        ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def save_confirmation(self, event: dict) -> None:
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO confirmation_events VALUES (?,?,?)",
+                (event["data"]["event_utc"], event["data"]["area"], _j(event)),
+            )
 
     def save_message(self, m, kept: bool, reason: str, kind: str | None, parser: str | None) -> None:
         self.db.execute(

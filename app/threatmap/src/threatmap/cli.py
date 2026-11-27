@@ -185,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     demo.add_argument("--exports", default=str(ROOT / "kb/data-samples/exports"))
     demo.add_argument("--db", help="subscriber SQLite database; offline default is in memory")
     demo.add_argument("--fake-subscriber", action="append", type=parse_subscriber, default=[])
+    demo.add_argument("--confirmation", choices=("fake", "real"), default="fake")
     demo.set_defaults(func=cmd_demo)
 
     b = sub.add_parser("backtest", help="replay channel exports through the pipeline and score the alert")

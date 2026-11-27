@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import math
 import os
 import subprocess
@@ -8,6 +10,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .geo import haversine_km
+
+log = logging.getLogger(__name__)
 REPO = Path(__file__).resolve().parents[4]
 FIREPOINT_BIN = Path(os.environ.get("FIREPOINT_EO_BIN", REPO / "firepoint" / ".venv" / "bin" / "firepoint-eo"))
 WORK_DIR = Path(os.environ.get("CONFIRMATION_DIR", REPO / "data" / "confirmations"))
@@ -122,3 +127,114 @@ def confirm(lat: float, lon: float, event: datetime, area_label: str, sensors: t
     if "s1" in sensors:
         evidence += sentinel1_evidence(lat, lon, event, out)
     return Confirmation(event.isoformat(), area_label, evidence)
+
+
+def fake_confirm(lat: float, lon: float, event: datetime, area_label: str) -> Confirmation:
+    return Confirmation(event.isoformat(), area_label)
+
+
+S1_PU_ESTIMATE = 150
+DEFAULT_DAILY_RUNS = 2
+DEFAULT_DAILY_PU = 500
+
+
+def budget_path() -> Path:
+    return WORK_DIR / "budget.json"
+
+
+def load_budget(day: str) -> dict:
+    path = budget_path()
+    data = json.loads(path.read_text()) if path.exists() else {}
+    return data.get(day, {"runs": 0, "pu": 0})
+
+
+def save_budget(day: str, spent: dict) -> None:
+    path = budget_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = json.loads(path.read_text()) if path.exists() else {}
+    data[day] = spent
+    path.write_text(json.dumps(data))
+
+
+def cached_result_dir(lat: float, lon: float, event: datetime) -> Path:
+    return WORK_DIR / f"{event:%Y%m%dT%H%M}_{coarse(lat)}_{coarse(lon)}"
+
+
+def guarded_confirm(lat: float, lon: float, event: datetime, area_label: str) -> Confirmation:
+    use_s1 = os.environ.get("CONFIRMATION_S1") == "1"
+    sensors = ("s3", "s1") if use_s1 else ("s3",)
+    already_cached = (cached_result_dir(lat, lon, event) / ("s1" if use_s1 else "s3_hotspots.geojson")).exists()
+    if already_cached:
+        return confirm(lat, lon, event, area_label, sensors)
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    spent = load_budget(day)
+    max_runs = int(os.environ.get("CONFIRMATION_MAX_REAL_PER_DAY", DEFAULT_DAILY_RUNS))
+    max_pu = int(os.environ.get("CONFIRMATION_MAX_PU_PER_DAY", DEFAULT_DAILY_PU))
+    cost = S1_PU_ESTIMATE if use_s1 else 0
+    if spent["runs"] >= max_runs or spent["pu"] + cost > max_pu:
+        return fake_confirm(lat, lon, event, area_label)
+    result = confirm(lat, lon, event, area_label, sensors)
+    save_budget(day, {"runs": spent["runs"] + 1, "pu": spent["pu"] + cost})
+    return result
+
+
+def default_runner():
+    return guarded_confirm if os.environ.get("CONFIRMATION_RUNNER") == "real" else fake_confirm
+
+
+class ConfirmationJobs:
+    def __init__(self, delivery, runner=None):
+        self.delivery = delivery
+        self.store = delivery.store
+        self.runner = runner or default_runner()
+        self.tasks: dict[tuple[str, str], asyncio.Task] = {}
+        self.completed: set[tuple[str, str]] = set()
+
+    def enqueue(self, explosion, gazetteer) -> None:
+        area, _ = gazetteer.resolve("Чернігів")
+        if area is None or area.latlon is None:
+            return
+        event = datetime.fromtimestamp(explosion.ts, timezone.utc)
+        key = (event.isoformat(), area.name)
+        if key in self.tasks or key in self.completed:
+            return
+        recipients = self.recipients(explosion, area.latlon)
+        self.tasks[key] = asyncio.create_task(self._run(key, event, area, recipients))
+
+    def recipients(self, explosion, center) -> list[tuple[int, int | None]]:
+        if explosion.alert_track_id is not None:
+            return [(row["chat_id"], row["message_id"]) for row in self.store.q(
+                "SELECT d.chat_id,d.message_id FROM subscriber_deliveries d "
+                "JOIN bot_users u ON u.chat_id=d.chat_id WHERE u.active=1 AND d.track_id=? "
+                "AND d.warned_ts BETWEEN ? AND ?",
+                explosion.alert_track_id, explosion.ts - 30 * 60, explosion.ts,
+            )]
+        return [(user.chat_id, None) for user in self.delivery.users.subscribers()
+                if haversine_km(center, (user.latitude, user.longitude)) <= 15]
+
+    async def _run(self, key, event, area, recipients) -> None:
+        try:
+            cached = self.store.confirmation(*key)
+            if cached is None:
+                result = await asyncio.to_thread(self.runner, *area.latlon, event, area.name)
+                self.store.save_confirmation(result.event())
+            else:
+                data = cached["data"]
+                result = Confirmation(data["event_utc"], data["area"],
+                                      [Evidence(**item) for item in data["evidence"]], data["status"])
+            for chat, reply in recipients:
+                async def deliver(chat=chat, reply=reply, result=result):
+                    user = self.delivery.users.get(chat)
+                    if user is not None and user.active:
+                        await self.delivery.sender.send(result.card(), reply_to=reply, silent=True, chat=chat)
+
+                self.delivery.queue.put(("confirmation", *key, chat), chat, math.inf, 3, deliver, revision=True)
+            self.completed.add(key)
+        except Exception as error:
+            log.error("confirmation failed (%s)", type(error).__name__)
+        finally:
+            self.tasks.pop(key, None)
+
+    async def wait(self) -> None:
+        while self.tasks:
+            await asyncio.gather(*list(self.tasks.values()))

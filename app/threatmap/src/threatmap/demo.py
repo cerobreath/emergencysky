@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import math
 import os
 import time
@@ -12,6 +13,7 @@ from pathlib import Path
 from .backtest import EXPORTS
 from .bot import RecordingSender, SilentSender, TelegramBot
 from .config import ROOT
+from .confirmation import fake_confirm, guarded_confirm
 from .delivery import DeliveryQueue, RateLimiter
 from .pipeline import Pipeline
 from .risk import KYIV
@@ -45,13 +47,16 @@ class DemoResult:
     sender: object
     store: Store
     pipeline: Pipeline
+    confirmations: list[dict]
 
 
 async def replay(start: str, end: str, speed: float = 10, fake_subscribers=(), exports: Path | None = None,
                  store: Store | None = None, sender=None, clock=time.monotonic, sleep=asyncio.sleep,
-                 on_delivery=None) -> DemoResult:
+                 on_delivery=None, confirmation: str = "fake", confirmation_runner=None) -> DemoResult:
     if not math.isfinite(speed) or speed <= 0:
         raise ValueError("demo speed must be finite and positive")
+    if confirmation not in ("fake", "real"):
+        raise ValueError("confirmation must be fake or real")
     first, last = kyiv_timestamp(start), kyiv_timestamp(end)
     if last <= first:
         raise ValueError("demo end must be after start")
@@ -73,7 +78,8 @@ async def replay(start: str, end: str, speed: float = 10, fake_subscribers=(), e
     sender = sender or RecordingSender(on_delivery=on_delivery)
     limiter = sender.limiter if isinstance(sender, TelegramBot) else RateLimiter(clock, sleep)
     queue = DeliveryQueue(limiter, transport_limited=isinstance(sender, TelegramBot))
-    delivery = TargetedDelivery(users, sender, queue=queue)
+    runner = confirmation_runner or (fake_confirm if confirmation == "fake" else guarded_confirm)
+    delivery = TargetedDelivery(users, sender, queue=queue, confirmation_runner=runner)
     pipeline = Pipeline(store, SilentSender(), delivery=delivery)
     beginning = clock()
     index = 0
@@ -86,12 +92,17 @@ async def replay(start: str, end: str, speed: float = 10, fake_subscribers=(), e
             await pipeline.process(messages[index])
             index += 1
         delivery.update(list(pipeline.tracker.tracks.values()), tick)
+        if confirmation == "fake":
+            await delivery.confirmations.wait()
         await queue.drain()
         store.commit()
         if tick == last:
             break
         tick = min(last, tick + 1)
-    return DemoResult(len(messages), sender, store, pipeline)
+    await delivery.confirmations.wait()
+    await queue.drain()
+    confirmations = [json.loads(row["event"]) for row in store.q("SELECT event FROM confirmation_events")]
+    return DemoResult(len(messages), sender, store, pipeline, confirmations)
 
 
 def cmd_demo(options) -> int:
@@ -110,7 +121,7 @@ def cmd_demo(options) -> int:
         sender = TelegramBot(token, "0") if token else RecordingSender(on_delivery=show)
         try:
             return await replay(options.start, options.end, options.speed, options.fake_subscriber,
-                                Path(options.exports), store, sender)
+                                Path(options.exports), store, sender, confirmation=options.confirmation)
         finally:
             if isinstance(sender, TelegramBot):
                 await sender.close()
@@ -118,7 +129,10 @@ def cmd_demo(options) -> int:
     try:
         result = asyncio.run(run())
         deliveries = store.q("SELECT COUNT(*) AS n, COALESCE(SUM(revision - 1), 0) AS edits FROM subscriber_deliveries")[0]
-        print(f"Demo: {result.messages} source messages; {deliveries['n']} warnings; {deliveries['edits']} edits.")
+        for event in result.confirmations:
+            print(f"[confirmation event]\n{json.dumps(event, ensure_ascii=False)}")
+        print(f"Demo: {result.messages} source messages; {deliveries['n']} warnings; {deliveries['edits']} edits; "
+              f"{len(result.confirmations)} confirmations.")
         return 0
     finally:
         store.db.close()

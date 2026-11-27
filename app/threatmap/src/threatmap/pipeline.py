@@ -172,12 +172,13 @@ class Pipeline:
                 self.store.save_sent(m.ts, "alert", t.id, chat_id, d.text or "")
         self._stage(m, "decided")
 
-        ev = self.explosions.update(pr, self.last_alert)
+        last_alert = self.delivery.last_warning(m.ts) if self.delivery is not None else self.last_alert
+        ev = self.explosions.update(pr, last_alert)
         if ev is not None and age > STALE_EXPLOSION_S:
-            self.store.save_explosion(ev)
+            self._save_explosion(ev)
             ev = None
         if ev is not None:
-            self.store.save_explosion(ev)
+            self._save_explosion(ev)
         if ev is not None and self.delivery is None:
             text = ev.text()
             if ev.id in self.explosion_msgs:
@@ -187,6 +188,15 @@ class Pipeline:
                 chat_id = await self.sender.send(text, reply_to=reply, silent=True)
                 self.explosion_msgs[ev.id] = chat_id
                 self.store.save_sent(m.ts, "explosion", ev.id, chat_id, text)
+
+    def _save_explosion(self, event) -> None:
+        if self.delivery is not None and event.alert_track_id is None:
+            last_alert = self.delivery.last_warning(event.ts)
+            if last_alert is not None:
+                event.alert_track_id, event.with_warning = last_alert[1], True
+        self.store.save_explosion(event)
+        if self.delivery is not None and self.send_alerts:
+            self.delivery.confirmations.enqueue(event, self.filter.gaz)
 
     def _agent_admit(self, m: RawMessage, pr, f) -> bool:
         self.history.append(m)
@@ -338,7 +348,7 @@ class Pipeline:
                 self.last_alert = (ts, t.id)
                 self.store.save_sent(ts, "alert", t.id, chat_id, d.text or "")
         for ev in c.explosions:
-            self.store.save_explosion(ev)
+            self._save_explosion(ev)
             if age > STALE_EXPLOSION_S or self.delivery is not None:
                 continue
             text = ev.text()

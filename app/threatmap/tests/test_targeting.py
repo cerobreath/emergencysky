@@ -126,7 +126,7 @@ def test_v7_database_migration_preserves_users_and_creates_backup(tmp_path):
     assert saved.sensitivity == "direct"
     assert saved.hromada_pcode == "UA7410013"
     assert store.q("PRAGMA user_version")[0][0] == SCHEMA_VERSION
-    assert path.with_name(path.name + ".pre-v8.bak").exists()
+    assert path.with_name(path.name + f".pre-v{SCHEMA_VERSION}.bak").exists()
     store.db.close()
     reopened = Store(path)
     assert Users(reopened, 0).get(1).quiet_end == "07:00"

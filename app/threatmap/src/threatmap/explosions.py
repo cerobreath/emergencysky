@@ -10,7 +10,7 @@ from .geo import dist_to_city_km
 
 GROUP_WINDOW_S = 5 * 60
 EVIDENCE_WINDOW_S = 60 * 60
-ALERT_LINK_WINDOW_S = 20 * 60
+ALERT_LINK_WINDOW_S = 30 * 60
 _CITY_TEXT = re.compile(r"(Черніг\w*|в місті|у місті|по місту|міста\b|над містом|околиц\w* Черніг)", re.I)
 _ELSEWHERE = re.compile(r"(Києв|Київ|Ніжин|Прилук|Новгород|Н-С|Шостк|Конотоп|Бахмач|Сум|Харків|Львів|Брянськ|Курськ)", re.I)
 KYIV = ZoneInfo("Europe/Kyiv")
@@ -81,7 +81,7 @@ class ExplosionTracker:
             if ev is None:
                 ev = ExplosionEvent(id=self._next, ts=now, updated_ts=now)
                 self._next += 1
-                if last_alert and now - last_alert[0] <= ALERT_LINK_WINDOW_S:
+                if last_alert and 0 <= now - last_alert[0] <= ALERT_LINK_WINDOW_S:
                     ev.alert_track_id, ev.with_warning = last_alert[1], True
                 self.events.append(ev)
                 ev.msg_keys.append(pr.msg.key)

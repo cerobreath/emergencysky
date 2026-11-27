@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .alert import address_alert_text, address_end_text
 from .bot import TelegramBot
+from .confirmation import ConfirmationJobs
 from .delivery import DeliveryQueue
 from .models import TargetStatus
 from .risk import PRIOR_ORDER, default_risk_model, in_quiet_hours
@@ -56,7 +57,7 @@ def warning_map(track, subscriber, ellipse):
 
 
 class TargetedDelivery:
-    def __init__(self, users, sender, model=None, queue=None, now=None):
+    def __init__(self, users, sender, model=None, queue=None, now=None, confirmation_runner=None):
         self.users, self.store, self.sender = users, users.store, sender
         self.model = model or default_risk_model()
         self.queue = queue or DeliveryQueue(
@@ -64,6 +65,14 @@ class TargetedDelivery:
             transport_limited=isinstance(sender, TelegramBot),
         )
         self.now = now
+        self.confirmations = ConfirmationJobs(self, confirmation_runner)
+
+    def last_warning(self, now: int) -> tuple[int, int] | None:
+        rows = self.store.q(
+            "SELECT warned_ts,track_id FROM subscriber_deliveries WHERE warned_ts BETWEEN ? AND ? "
+            "ORDER BY warned_ts DESC LIMIT 1", now - 30 * 60, now,
+        )
+        return (rows[0]["warned_ts"], rows[0]["track_id"]) if rows else None
 
     def update(self, tracks, now: int):
         subscribers = self.users.subscribers()
