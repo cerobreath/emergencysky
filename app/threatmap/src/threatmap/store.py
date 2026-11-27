@@ -1,0 +1,219 @@
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS messages (
+    source TEXT, msg_id INTEGER, ts INTEGER, edited_ts INTEGER, reply_to INTEGER, author TEXT,
+    text TEXT, received_ts INTEGER, kept INTEGER, filter_reason TEXT, kind TEXT, parser TEXT,
+    PRIMARY KEY (source, msg_id)
+);
+CREATE TABLE IF NOT EXISTS observations (
+    id INTEGER PRIMARY KEY, source TEXT, msg_id INTEGER, ts INTEGER, track_id INTEGER,
+    types TEXT, type_evidence TEXT, count INTEGER, status TEXT, places TEXT,
+    speed TEXT, altitude TEXT, method TEXT, hedge INTEGER, city_threat INTEGER
+);
+CREATE TABLE IF NOT EXISTS tracks (
+    id INTEGER PRIMARY KEY, created_ts INTEGER, updated_ts INTEGER, types TEXT, status TEXT,
+    last_lat REAL, last_lon REAL, speed REAL, heading REAL, sources TEXT, closed INTEGER, alerted INTEGER
+);
+CREATE TABLE IF NOT EXISTS decisions (
+    id INTEGER PRIMARY KEY, ts INTEGER, track_id INTEGER, send INTEGER, reason TEXT, features TEXT, text TEXT
+);
+CREATE TABLE IF NOT EXISTS sent (
+    id INTEGER PRIMARY KEY, ts INTEGER, kind TEXT, ref_id INTEGER, chat_msg_id INTEGER, text TEXT, edited_ts INTEGER
+);
+CREATE TABLE IF NOT EXISTS explosions (
+    id INTEGER PRIMARY KEY, ts INTEGER, status TEXT, hedged INTEGER, with_warning INTEGER,
+    alert_track_id INTEGER, msg_keys TEXT, updated_ts INTEGER
+);
+CREATE TABLE IF NOT EXISTS official_alerts (
+    ts INTEGER, source TEXT, msg_id INTEGER, district TEXT, active INTEGER, level TEXT, threat TEXT
+);
+CREATE TABLE IF NOT EXISTS llm_calls (
+    id INTEGER PRIMARY KEY, ts INTEGER, task TEXT, provider TEXT, model TEXT, prompt_version TEXT,
+    source TEXT, msg_key TEXT, in_uncached INTEGER, in_cached INTEGER, out_tokens INTEGER,
+    cost_usd REAL, latency_ms INTEGER, ok INTEGER, retries INTEGER, used INTEGER
+);
+CREATE TABLE IF NOT EXISTS pipeline_events (
+    msg_key TEXT, stage TEXT, ts REAL, post_ts INTEGER, via TEXT
+);
+CREATE TABLE IF NOT EXISTS agent_runs (
+    id INTEGER PRIMARY KEY, ts INTEGER, wall_ts REAL, msg_keys TEXT, reason TEXT, prompt_version TEXT,
+    rounds INTEGER, calls INTEGER, rejected INTEGER, ok INTEGER, error TEXT, cost_usd REAL, model TEXT,
+    ms INTEGER, summary TEXT, ops INTEGER
+);
+CREATE TABLE IF NOT EXISTS agent_calls (
+    run_id INTEGER, round INTEGER, name TEXT, args TEXT, result TEXT, ok INTEGER, ms INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_messages_ts ON messages(ts);
+CREATE INDEX IF NOT EXISTS ix_agent_calls_run ON agent_calls(run_id);
+CREATE INDEX IF NOT EXISTS ix_decisions_ts ON decisions(ts);
+CREATE INDEX IF NOT EXISTS ix_llm_ts ON llm_calls(ts);
+CREATE INDEX IF NOT EXISTS ix_events_key ON pipeline_events(msg_key);
+"""
+
+MIGRATIONS = {
+    2: """
+CREATE TABLE IF NOT EXISTS agent_state (id INTEGER PRIMARY KEY, saved_ts REAL, data TEXT);
+CREATE TABLE IF NOT EXISTS agent_queue (
+    msg_key TEXT, text_hash TEXT, status TEXT, run_id INTEGER, attempts INTEGER DEFAULT 0, city INTEGER,
+    enq_ts REAL, updated_ts REAL, msg TEXT, reason TEXT, edit_of TEXT, error TEXT,
+    PRIMARY KEY (msg_key, text_hash)
+);
+CREATE INDEX IF NOT EXISTS ix_agent_queue_status ON agent_queue(status, city, enq_ts);
+""",
+    3: """
+CREATE TABLE IF NOT EXISTS agent_track_points (
+    id INTEGER PRIMARY KEY, run_id INTEGER, track_id INTEGER, ts INTEGER, lat REAL, lon REAL, place TEXT,
+    zone_km REAL, source TEXT, msg_key TEXT, merged_from INTEGER, removed_run INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_atp_track ON agent_track_points(track_id, ts);
+CREATE TABLE IF NOT EXISTS agent_track_changes (
+    id INTEGER PRIMARY KEY, run_id INTEGER, ts INTEGER, track_id INTEGER, kind TEXT, other_id INTEGER,
+    msg_key TEXT, data TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_atc_track ON agent_track_changes(track_id, ts);
+CREATE INDEX IF NOT EXISTS ix_atc_run ON agent_track_changes(run_id);
+""",
+    4: """
+ALTER TABLE agent_runs ADD COLUMN fingerprint TEXT;
+ALTER TABLE llm_calls ADD COLUMN fingerprint TEXT;
+CREATE TABLE IF NOT EXISTS agent_replays (id INTEGER PRIMARY KEY, ts INTEGER, fingerprint TEXT, raid TEXT, metrics TEXT);
+""",
+    5: """
+CREATE TABLE IF NOT EXISTS bot_state (key TEXT PRIMARY KEY, value TEXT);
+""",
+    6: """
+CREATE TABLE IF NOT EXISTS bot_users (
+    chat_id INTEGER PRIMARY KEY, role TEXT NOT NULL DEFAULT 'user', name TEXT, joined_ts INTEGER,
+    active INTEGER NOT NULL DEFAULT 1, live_msg_id INTEGER, live_view TEXT NOT NULL DEFAULT 'auto',
+    had_targets INTEGER NOT NULL DEFAULT 0
+);
+""",
+    7: """
+ALTER TABLE bot_users ADD COLUMN menu TEXT;
+CREATE TRIGGER IF NOT EXISTS bot_users_role_insert BEFORE INSERT ON bot_users
+WHEN NEW.role NOT IN ('admin', 'user') BEGIN SELECT RAISE(ABORT, 'role must be admin or user'); END;
+CREATE TRIGGER IF NOT EXISTS bot_users_role_update BEFORE UPDATE OF role ON bot_users
+WHEN NEW.role NOT IN ('admin', 'user') BEGIN SELECT RAISE(ABORT, 'role must be admin or user'); END;
+""",
+}
+SCHEMA_VERSION = max(MIGRATIONS)
+
+
+def _j(x) -> str:
+    return json.dumps(x, ensure_ascii=False, default=str)
+
+
+class Store:
+    def __init__(self, path: str | Path):
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(str(path))
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self._migrate(str(path))
+
+    def _migrate(self, path: str) -> None:
+        v = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if v > SCHEMA_VERSION:
+            log.warning("%s: schema v%d is newer than this code (v%d)", path, v, SCHEMA_VERSION)
+            return
+        if v == SCHEMA_VERSION:
+            return
+        has_data = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone()
+        if has_data and path != ":memory:":
+            bak = f"{path}.pre-v{SCHEMA_VERSION}.bak"
+            dst = sqlite3.connect(bak)
+            self.db.backup(dst)
+            dst.close()
+            log.info("%s: schema v%d -> v%d, backup %s", path, v, SCHEMA_VERSION, bak)
+        steps = ([(1, SCHEMA)] if v < 1 else []) + [(n, MIGRATIONS[n]) for n in range(max(v, 1) + 1, SCHEMA_VERSION + 1)]
+        for n, sql in steps:
+            try:
+                self.db.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {n};\nCOMMIT;")
+            except sqlite3.Error:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+
+    def commit(self) -> None:
+        self.db.commit()
+
+    def save_message(self, m, kept: bool, reason: str, kind: str | None, parser: str | None) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO messages VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (m.source, m.msg_id, m.ts, m.edited_ts, m.reply_to, m.author, m.text, m.received_ts,
+             int(kept), reason, kind, parser),
+        )
+
+    def save_observation(self, m, obs, track_id: int | None) -> None:
+        places = [{"raw": p.raw, "role": p.role.value, "name": p.name, "alt": p.alternatives,
+                   "lat": p.lat, "lon": p.lon} for p in obs.places]
+        self.db.execute(
+            "INSERT INTO observations (source,msg_id,ts,track_id,types,type_evidence,count,status,places,speed,"
+            "altitude,method,hedge,city_threat) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (m.source, m.msg_id, m.ts, track_id, _j(obs.type_candidates), obs.type_evidence, obs.count,
+             obs.status.value, _j(places), _j(obs.speed_kmh.value), _j(obs.altitude.value), obs.method,
+             int(obs.hedge), int(obs.city_threat_explicit)),
+        )
+
+    def save_track(self, t) -> None:
+        last = t.last
+        self.db.execute(
+            "INSERT OR REPLACE INTO tracks VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (t.id, t.created_ts, t.updated_ts, _j(t.type_candidates), t.status.value,
+             last.lat if last else None, last.lon if last else None,
+             t.speed.value if t.speed.known else None, t.heading.value if t.heading.known else None,
+             _j(sorted(t.source_hits)), int(t.closed), int(t.alerted)),
+        )
+
+    def save_decision(self, d) -> None:
+        self.db.execute(
+            "INSERT INTO decisions (ts,track_id,send,reason,features,text) VALUES (?,?,?,?,?,?)",
+            (d.ts, d.track_id, int(d.send), d.reason, _j(d.features), d.text),
+        )
+
+    def save_sent(self, ts: int, kind: str, ref_id: int, chat_msg_id: int | None, text: str) -> None:
+        self.db.execute(
+            "INSERT INTO sent (ts,kind,ref_id,chat_msg_id,text) VALUES (?,?,?,?,?)",
+            (ts, kind, ref_id, chat_msg_id, text),
+        )
+
+    def save_explosion(self, e) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO explosions VALUES (?,?,?,?,?,?,?,?)",
+            (e.id, e.ts, e.status.value, int(e.hedged), int(e.with_warning), e.alert_track_id,
+             _j(e.msg_keys), e.updated_ts),
+        )
+
+    def save_official(self, m, info: dict) -> None:
+        self.db.execute(
+            "INSERT INTO official_alerts VALUES (?,?,?,?,?,?,?)",
+            (m.ts, m.source, m.msg_id, info.get("district"), int(info.get("active", False)),
+             info.get("level"), info.get("threat")),
+        )
+
+    def save_llm_call(self, **row) -> None:
+        cols = ",".join(row)
+        self.db.execute(f"INSERT INTO llm_calls ({cols}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
+
+    def stage(self, msg_key: str, stage: str, ts: float, post_ts: int | None = None, via: str | None = None) -> None:
+        self.db.execute("INSERT INTO pipeline_events VALUES (?,?,?,?,?)", (msg_key, stage, ts, post_ts, via))
+
+    def set_kv(self, key: str, value) -> None:
+        self.db.execute("INSERT OR REPLACE INTO bot_state VALUES (?,?)", (key, _j(value)))
+        self.db.commit()
+
+    def get_kv(self, key: str, default=None):
+        row = self.db.execute("SELECT value FROM bot_state WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def q(self, sql: str, *args) -> list[sqlite3.Row]:
+        return list(self.db.execute(sql, args))
