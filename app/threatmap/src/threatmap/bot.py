@@ -73,6 +73,12 @@ class Photo:
     file_id: str | None = None
 
 
+@dataclass
+class Animation:
+    mp4: bytes
+    file_id: str | None = None
+
+
 class Sender:
     async def send(self, text: str, reply_to: int | None = None, silent: bool = False,
                    markup: dict | None = None) -> int | None:
@@ -88,6 +94,12 @@ class Sender:
     async def edit_photo(self, chat_msg_id: int, png: bytes, caption: str = "", markup: dict | None = None) -> None:
         raise NotImplementedError
 
+    async def send_animation(self, animation, caption="", silent=True, markup=None, chat=None):
+        raise NotImplementedError
+
+    async def edit_animation(self, chat_msg_id, animation, caption="", markup=None, chat=None):
+        raise NotImplementedError
+
 
 class SilentSender(Sender):
     async def send(self, text, reply_to=None, silent=False, markup=None):
@@ -100,6 +112,12 @@ class SilentSender(Sender):
         return None
 
     async def edit_photo(self, chat_msg_id, png, caption="", markup=None):
+        return None
+
+    async def send_animation(self, animation, caption="", silent=True, markup=None, chat=None):
+        return None
+
+    async def edit_animation(self, chat_msg_id, animation, caption="", markup=None, chat=None):
         return None
 
 
@@ -133,6 +151,22 @@ class RecordingSender(Sender):
         self.sent[chat_msg_id - 1]["edits"].append(caption)
         self.sent[chat_msg_id - 1]["markup"] = warning_markup(caption, markup)
         self._record("edit_photo", chat, caption)
+        return True
+
+    async def send_animation(self, animation, caption="", silent=True, markup=None, chat=None):
+        animation = animation if isinstance(animation, Animation) else Animation(animation)
+        self.sent.append({"text": caption, "animation": animation.mp4, "silent": silent,
+                          "markup": warning_markup(caption, markup), "edits": [], "chat": chat})
+        self._record("send_animation", chat, caption)
+        return len(self.sent)
+
+    async def edit_animation(self, chat_msg_id, animation, caption="", markup=None, chat=None):
+        animation = animation if isinstance(animation, Animation) else Animation(animation)
+        message = self.sent[chat_msg_id - 1]
+        message["animation"] = animation.mp4
+        message["edits"].append(caption)
+        message["markup"] = warning_markup(caption, markup)
+        self._record("edit_animation", chat, caption)
         return True
 
     async def edit_caption(self, chat_msg_id, text, markup=None, chat=None):
@@ -278,6 +312,35 @@ class TelegramBot(Sender):
         res = await self._call_multipart("editMessageMedia", data, files)
         photo.file_id = photo.file_id or _largest(res)
         return bool(res)
+
+    async def send_animation(self, animation, caption="", silent=True, markup=None, chat=None):
+        animation = animation if isinstance(animation, Animation) else Animation(animation)
+        markup = warning_markup(caption, markup)
+        data = {"chat_id": str(chat or self.chat_id), "caption": caption[:1024],
+                "disable_notification": str(silent).lower()}
+        if markup:
+            data["reply_markup"] = json.dumps(markup, ensure_ascii=False)
+        files = {}
+        if animation.file_id:
+            data["animation"] = animation.file_id
+        else:
+            files["animation"] = ("alert.mp4", animation.mp4, "video/mp4")
+        result = await self._call_multipart("sendAnimation", data, files)
+        animation.file_id = animation.file_id or result.get("animation", {}).get("file_id")
+        return result.get("message_id")
+
+    async def edit_animation(self, chat_msg_id, animation, caption="", markup=None, chat=None):
+        animation = animation if isinstance(animation, Animation) else Animation(animation)
+        markup = warning_markup(caption, markup)
+        media = {"type": "animation", "media": animation.file_id or "attach://animation", "caption": caption[:1024]}
+        data = {"chat_id": str(chat or self.chat_id), "message_id": str(chat_msg_id),
+                "media": json.dumps(media, ensure_ascii=False)}
+        if markup:
+            data["reply_markup"] = json.dumps(markup, ensure_ascii=False)
+        files = {} if animation.file_id else {"animation": ("alert.mp4", animation.mp4, "video/mp4")}
+        result = await self._call_multipart("editMessageMedia", data, files)
+        animation.file_id = animation.file_id or result.get("animation", {}).get("file_id")
+        return bool(result)
 
     async def delete(self, chat_msg_id: int, chat=None) -> bool:
         return bool(await self._call("deleteMessage", chat_id=chat or self.chat_id, message_id=chat_msg_id))

@@ -113,7 +113,8 @@ def address_alert_text(track: Track, risk, ellipse: dict, now: int, revision: in
              "Ти в розрахунковій зоні загрози для обраного місця.",
              f"Історичний ризик місцевості: {tier}."]
     if risk.people_in_zone is not None:
-        lines.append(f"Людей у зоні: ≈{risk.people_in_zone:,} (GHSL 2025).")
+        people = int(math.floor(risk.people_in_zone / 100 + 0.5)) * 100
+        lines.append(f"≈{people:,} людей у зоні".replace(",", " "))
     lines.extend([f"Видано: {datetime.fromtimestamp(now, KYIV):%d.%m.%Y %H:%M:%S} (Київ)", SOURCE_LINE])
     event = warning_event(track, revision=revision, now=now, msg_type="Alert" if revision == 1 else "Update",
                           ellipse=ellipse, eta=eta, area_description="Розрахункова зона загрози для обраного місця")

@@ -41,7 +41,8 @@ def test_eta_is_address_distance_over_speed_plus_minus_thirty_percent(track):
 
 
 @pytest.mark.parametrize(("tier", "eta", "prior", "allowed"), [
-    ("sensitive", None, "low", True), ("sensitive", (30, 40), "low", True),
+    ("sensitive", None, "low", False), ("sensitive", (30, 40), "low", False),
+    ("sensitive", (20, 30), "low", True), ("sensitive", (20, 30.001), "high", False),
     ("standard", (8, 15), "low", True), ("standard", (8, 15.001), "high", False),
     ("standard", None, "high", False), ("direct", (5, 10), "high", True),
     ("direct", (5, 10), "elevated", True), ("direct", (5, 10), "low", False),

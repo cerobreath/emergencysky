@@ -10,6 +10,7 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 
 from .alert import address_alert_text, address_end_text
+from .animation import AnimationCache
 from .bot import TelegramBot
 from .confirmation import ConfirmationJobs
 from .delivery import DeliveryQueue
@@ -66,6 +67,7 @@ class TargetedDelivery:
         )
         self.now = now
         self.confirmations = ConfirmationJobs(self, confirmation_runner)
+        self.animations = AnimationCache()
 
     def last_warning(self, now: int) -> tuple[int, int] | None:
         rows = self.store.q(
@@ -139,12 +141,22 @@ class TargetedDelivery:
             message_id = state["message_id"] if success else None
         else:
             text = address_alert_text(track, risk, ellipse, timestamp, revision)
-            png = warning_map(track, subscriber, ellipse)
-            if state:
-                success = await self.sender.edit_photo(state["message_id"], png, caption=text, chat=subscriber.chat_id)
-                message_id = state["message_id"] if success else None
+            animation = await self.animations.get(track, subscriber, ellipse, now)
+            if animation is not None:
+                if state:
+                    success = await self.sender.edit_animation(state["message_id"], animation, caption=text,
+                                                               chat=subscriber.chat_id)
+                    message_id = state["message_id"] if success else None
+                else:
+                    message_id = await self.sender.send_animation(animation, caption=text, silent=False,
+                                                                  chat=subscriber.chat_id)
             else:
-                message_id = await self.sender.send_photo(png, caption=text, silent=False, chat=subscriber.chat_id)
+                png = await asyncio.to_thread(warning_map, track, subscriber, ellipse)
+                if state:
+                    success = await self.sender.edit_photo(state["message_id"], png, caption=text, chat=subscriber.chat_id)
+                    message_id = state["message_id"] if success else None
+                else:
+                    message_id = await self.sender.send_photo(png, caption=text, silent=False, chat=subscriber.chat_id)
         if message_id is not None:
             self.store.save_delivery(subscriber.chat_id, track.id, message_id, revision, bool(reason), fingerprint, timestamp)
 

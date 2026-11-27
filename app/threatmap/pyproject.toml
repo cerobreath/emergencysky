@@ -7,11 +7,12 @@ dependencies = [
     "h3>=4,<5",
     "httpx>=0.27",
     "pillow>=10",
+    "numpy>=2",
 ]
 
 [project.optional-dependencies]
 live = ["telethon>=1.40"]
-model = ["numpy>=2", "rasterio>=1.4", "shapely>=2"]
+model = ["rasterio>=1.4", "shapely>=2"]
 
 [dependency-groups]
 dev = ["pytest>=8"]

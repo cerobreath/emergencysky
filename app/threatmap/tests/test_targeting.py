@@ -1,10 +1,12 @@
 import asyncio
 import sqlite3
+import time
 
 import h3
 import pytest
 
 from threatmap.bot import RecordingSender
+from threatmap import animation
 from threatmap.delivery import DeliveryQueue, RateLimiter
 from threatmap.models import TargetStatus
 from threatmap.store import MIGRATIONS, SCHEMA, SCHEMA_VERSION, Store
@@ -30,7 +32,7 @@ def make_delivery(users, clock, sender=None):
     return TargetedDelivery(users, sender, queue=queue), sender
 
 
-def test_first_alert_loud_then_edit_same_photo_and_end_caption(track, subscribers, fake_clock):
+def test_first_alert_loud_then_edit_same_animation_and_end_caption(track, subscribers, fake_clock):
     delivery, sender = make_delivery(subscribers, fake_clock)
 
     async def run():
@@ -52,6 +54,7 @@ def test_first_alert_loud_then_edit_same_photo_and_end_caption(track, subscriber
     message = sender.sent[0]
     assert message["chat"] == 1
     assert message["silent"] is False
+    assert message["animation"]
     assert len(message["edits"]) == 2
     assert message["text"].warning["data"]["revision"] == 1
     assert message["edits"][0].warning["data"]["revision"] == 2
@@ -91,6 +94,36 @@ def test_pending_first_alert_is_cancelled_if_track_ends(track, subscribers, fake
     delivery.update([track], track.updated_ts)
     asyncio.run(delivery.queue.drain())
     assert sender.sent == []
+
+
+@pytest.mark.parametrize("failure", ["encoder", "timeout"])
+def test_png_fallback_sends_and_edits_when_animation_fails(failure, track, subscribers, fake_clock, monkeypatch):
+    calls = []
+
+    def render(*args):
+        if failure == "timeout":
+            time.sleep(0.1)
+            return b"too late"
+        raise FileNotFoundError("ffmpeg unavailable")
+
+    monkeypatch.setattr(animation, "render_animation", render)
+    sender = RecordingSender(on_delivery=lambda action, *args: calls.append(action))
+    delivery, _ = make_delivery(subscribers, fake_clock, sender)
+    if failure == "timeout":
+        delivery.animations.timeout = 0.02
+
+    async def run():
+        delivery.update([track], track.updated_ts)
+        await delivery.queue.drain()
+        track.updated_ts += 60
+        delivery.update([track], track.updated_ts)
+        await delivery.queue.drain()
+
+    asyncio.run(run())
+    assert calls == ["send_photo", "edit_photo"]
+    assert sender.sent[0]["photo"] > 1000
+    assert sender.sent[0]["silent"] is False
+    assert subscribers.store.delivery(1, track.id)["revision"] == 2
 
 
 def test_restart_reuses_saved_message_and_revision(track, subscribers, fake_clock):

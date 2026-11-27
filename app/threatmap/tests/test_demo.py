@@ -16,7 +16,7 @@ def test_november_16_demo_delivers_only_to_inside_fake_subscriber(fake_clock):
     assert result.messages > 0
     assert result.sender.sent
     assert {row["chat"] for row in result.sender.sent} == {-1}
-    warnings = [row for row in result.sender.sent if "photo" in row]
+    warnings = [row for row in result.sender.sent if "animation" in row or "photo" in row]
     cards = [row for row in result.sender.sent if row["text"].startswith("🛰")]
     assert all(row["silent"] is False for row in warnings)
     assert len(cards) == 1

@@ -13,9 +13,10 @@ import h3
 
 from .config import DATA_DIR
 from .geo import haversine_km
+from .population import PopulationGrid
 from .tracker import Track
 from .users import User
-from .warning import ellipse_polygon, track_speed_kmh, warning_ellipse
+from .warning import track_speed_kmh, warning_ellipse
 
 KYIV = ZoneInfo("Europe/Kyiv")
 PRIOR_ORDER = {"high": 0, "elevated": 1, "low": 2}
@@ -60,10 +61,10 @@ def address_eta(track: Track, latitude: float, longitude: float) -> tuple[float,
 def tier_allows(sensitivity: str, inside: bool, eta: tuple[float, float] | None, prior_tier: str) -> bool:
     if not inside:
         return False
-    if sensitivity == "sensitive":
-        return True
     if eta is None:
         return False
+    if sensitivity == "sensitive":
+        return eta[1] <= 30
     if sensitivity == "standard":
         return eta[1] <= 15
     if sensitivity == "direct":
@@ -91,10 +92,7 @@ class RiskModel:
             raise ValueError("invalid conformal scale")
         with (self.data_dir / "risk_prior_h3r7.csv").open(encoding="utf-8") as stream:
             self.prior = {row["h3"]: row for row in csv.DictReader(stream)}
-        metadata = self.data_dir / "targeting_metadata.json"
-        self.bounds = json.loads(metadata.read_text()).get("population_bounds") if metadata.exists() else None
-        self.population = [(*h3.cell_to_latlng(cell), float(row["population_2025"]))
-                           for cell, row in self.prior.items() if float(row.get("population_2025") or 0) > 0]
+        self.population = PopulationGrid.load(self.data_dir / "ghsl_chernihiv_1km.npz")
 
     def ellipse(self, track: Track, r0: float = 10.0) -> dict:
         ellipse = warning_ellipse(track, r0)
@@ -111,12 +109,7 @@ class RiskModel:
     def _people_in_zone(self, latitude: float, longitude: float, major: float, minor: float, bearing: float) -> int | None:
         ellipse = dict(zip(("latitude_deg", "longitude_deg", "semi_major_km", "semi_minor_km", "bearing_deg"),
                            (latitude, longitude, major, minor, bearing)))
-        if not self.population or not self.bounds:
-            return None
-        west, south, east, north = self.bounds
-        if any(not south <= lat <= north or not west <= lon <= east for lat, lon in ellipse_polygon(ellipse, 64)):
-            return None
-        return round(sum(people for lat, lon, people in self.population if ellipse_contains(ellipse, lat, lon)))
+        return self.population.people_in_zone(ellipse) if self.population is not None else None
 
     def evaluate(self, track: Track, subscriber: User, now: int, ellipse: dict | None = None,
                  people: int | None = None) -> AddressRisk:
