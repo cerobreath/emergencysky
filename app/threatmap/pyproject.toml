@@ -15,7 +15,7 @@ live = ["telethon>=1.40"]
 dev = ["pytest>=8"]
 
 [project.scripts]
-threatmap = "threatmap.cli:main"
+threatmap = "threatmap.alert:main"
 
 [build-system]
 requires = ["hatchling"]

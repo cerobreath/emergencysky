@@ -1,0 +1,32 @@
+import socket
+from datetime import UTC, datetime
+
+import pytest
+
+from threatmap.models import PlaceRole, Valued
+from threatmap.tracker import Track, TrackPoint
+
+
+@pytest.fixture(autouse=True)
+def forbid_network(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("network calls are forbidden in offline tests")
+
+    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    monkeypatch.setattr(socket.socket, "connect_ex", forbidden)
+    monkeypatch.setattr(socket, "getaddrinfo", forbidden)
+
+
+@pytest.fixture
+def now():
+    return int(datetime(2026, 11, 28, 12, 34, 56, tzinfo=UTC).timestamp())
+
+
+@pytest.fixture
+def track(now):
+    return Track(
+        id=7, created_ts=now - 60, updated_ts=now, type_candidates=["shahed"],
+        points=[TrackPoint(now, 51.7, 31.3, "Ріпки", PlaceRole.AT, "alpha", "alpha:1")],
+        stated_to=["Чернігів"], speed=Valued(180, "computed"), heading=Valued(180, "computed"),
+        source_hits={"alpha": now}, msg_keys=["alpha:1"],
+    )

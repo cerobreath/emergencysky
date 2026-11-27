@@ -5,10 +5,12 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import httpx
 
 from .users import User, chat_name
+from .warning import WarningText, camf, camf_fields
 
 log = logging.getLogger(__name__)
 NOT_MODIFIED = "message is not modified"
@@ -25,6 +27,38 @@ def menu_keyboard(admin: bool = False) -> dict:
 
 
 MAP_VIEWS = {"auto": "🔁 Авто", "oblast": "🗺 Область", "city": "🏙 Чернигов"}
+GALILEO_PREFIX = "galileo:"
+
+
+def warning_keyboard(event: dict | None) -> dict:
+    payload = "unknown"
+    if event is not None:
+        reference = int(datetime.fromisoformat(event["time"]).timestamp())
+        payload = f"{reference}:{event['data']['camf']['camf_hex']}"
+    return {"inline_keyboard": [[{"text": "📡 Без інтернету (Galileo)", "callback_data": GALILEO_PREFIX + payload}]]}
+
+
+def warning_markup(text: str, markup: dict | None = None) -> dict | None:
+    if not isinstance(text, WarningText):
+        return markup
+    buttons = warning_keyboard(text.warning)["inline_keyboard"]
+    return {**(markup or {}), "inline_keyboard": [*(markup or {}).get("inline_keyboard", []), *buttons]}
+
+
+def galileo_reply(callback_data: str) -> str:
+    if not callback_data.startswith(GALILEO_PREFIX):
+        raise ValueError("not a Galileo callback")
+    payload = callback_data[len(GALILEO_PREFIX):]
+    label = "симуляція доставки Galileo EWSS"
+    if payload == "unknown":
+        return f"{label}\nПозиція цілі невідома — CAMF недоступний."
+    reference, frame_hex = payload.split(":", 1)
+    if len(frame_hex) != 32:
+        raise ValueError("invalid CAMF frame length")
+    frame = bytes.fromhex(frame_hex)
+    decoded = camf.decode(frame, reference_utc=datetime.fromtimestamp(int(reference), UTC))
+    fields = json.dumps(camf_fields(decoded), ensure_ascii=False, indent=2)
+    return f"{label}\nCAMF (декодовано):\n{fields}\nCAMF (122 біти):\n{camf.to_bitstring(frame)}"
 
 
 def map_keyboard(view: str) -> dict:
@@ -73,14 +107,16 @@ class RecordingSender(Sender):
         self.sent: list[dict] = []
 
     async def send(self, text, reply_to=None, silent=False, markup=None):
-        self.sent.append({"text": text, "reply_to": reply_to, "silent": silent, "edits": []})
+        self.sent.append({"text": text, "reply_to": reply_to, "silent": silent,
+                          "markup": warning_markup(text, markup), "edits": []})
         return len(self.sent)
 
     async def edit(self, chat_msg_id, text):
         self.sent[chat_msg_id - 1]["edits"].append(text)
 
     async def send_photo(self, png, caption="", silent=True, markup=None):
-        self.sent.append({"text": caption, "photo": len(png), "silent": silent, "edits": []})
+        self.sent.append({"text": caption, "photo": len(png), "silent": silent,
+                          "markup": warning_markup(caption, markup), "edits": []})
         return len(self.sent)
 
     async def edit_photo(self, chat_msg_id, png, caption="", markup=None):
@@ -176,6 +212,7 @@ class TelegramBot(Sender):
 
     async def send_photo(self, png, caption="", silent=True, markup=None, chat=None):
         photo = png if isinstance(png, Photo) else Photo(png)
+        markup = warning_markup(caption, markup)
         data = {"chat_id": str(chat or self.chat_id), "caption": caption[:1024],
                 "disable_notification": str(silent).lower()}
         if markup:
@@ -191,6 +228,7 @@ class TelegramBot(Sender):
 
     async def edit_photo(self, chat_msg_id, png, caption="", markup=None, chat=None):
         photo = png if isinstance(png, Photo) else Photo(png)
+        markup = warning_markup(caption, markup)
         media = {"type": "photo", "media": photo.file_id or "attach://map", "caption": caption[:1024]}
         data = {"chat_id": str(chat or self.chat_id), "message_id": str(chat_msg_id),
                 "media": json.dumps(media, ensure_ascii=False)}
@@ -205,6 +243,7 @@ class TelegramBot(Sender):
 
     async def send(self, text, reply_to=None, silent=False, markup=None, chat=None):
         params = {"chat_id": chat or self.chat_id, "text": text, "disable_notification": silent}
+        markup = warning_markup(text, markup)
         if markup:
             params["reply_markup"] = markup
         if reply_to:
@@ -276,12 +315,17 @@ class TelegramBot(Sender):
     async def _button(self, cq: dict, users, on_button) -> None:
         msg = cq.get("message") or {}
         chat = msg.get("chat") or {}
-        if "id" not in chat or not on_button:
+        data = cq.get("data") or ""
+        galileo = data.startswith(GALILEO_PREFIX)
+        if "id" not in chat or (not galileo and not on_button):
             return
         user = users.join(chat["id"], chat_name(chat))
         text = ""
         try:
-            await on_button(cq.get("data") or "", msg["message_id"], user)
+            if galileo:
+                await self.send(galileo_reply(data), reply_to=msg["message_id"], silent=True, chat=user.chat_id)
+            else:
+                await on_button(data, msg["message_id"], user)
         except Exception:
             log.exception("button %s failed", cq.get("data"))
             text = "Ошибка, попробуйте ещё раз"

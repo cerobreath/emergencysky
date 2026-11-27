@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from .config import CITY_NAME, NEAR_RING_KM
 from .geo import dist_to_city_km, heading_to_city
 from .models import TargetStatus, Valued
 from .taxonomy import Taxonomy, default_taxonomy
 from .tracker import Track, eta_minutes
+from .warning import WarningText, eta_range_minutes, warning_event
+
+KYIV = ZoneInfo("Europe/Kyiv")
+SOURCE_LINE = "за даними моніторингових каналів; не замінює офіційну тривогу"
 
 _SHORT_RU_ID = {
     "jet_shahed": "Реактивный", "geran3": "Реактивный (Г-3)", "geran4": "Реактивный (Г-4)", "geran5": "Герань-5",
@@ -28,6 +34,7 @@ class AlertPolicy:
     require_second_source_far: bool = True
     second_source_window_s: int = 5 * 60
     global_cooldown_s: int = 8 * 60
+    heading_to_city: bool = False
 
 
 @dataclass
@@ -54,11 +61,46 @@ def type_short_ru(track: Track, tax: Taxonomy) -> str:
     return " или ".join(names[:2])
 
 
-def alert_text(track: Track, tax: Taxonomy | None = None) -> str:
+def type_short_uk(track: Track, tax: Taxonomy) -> str:
+    names = list(dict.fromkeys(tax.types[type_id].name_uk for type_id in track.type_candidates if type_id in tax.types))
+    return " або ".join(names[:2]) if names else "Повітряна ціль"
+
+
+def _caption(lines: list[str]) -> str:
+    tail = "\n".join(lines[-2:])
+    budget = 2048 - len(("\n" + tail).encode("utf-16-le"))
+    body = "\n".join(lines[:-2]).encode("utf-16-le")[:budget].decode("utf-16-le", errors="ignore")
+    return body + "\n" + tail
+
+
+def alert_text(track: Track, tax: Taxonomy | None = None, *, now: int | None = None,
+               user_location: str | None = None, revision: int = 1) -> str:
     tax = tax or default_taxonomy()
-    eta = eta_minutes(track)
-    eta_s = f"≈{max(1, round(eta.value))} мин" if eta.known else "≈? мин"
-    return f"🔴 {type_short_ru(track, tax)} на Чернигов, {eta_s}"
+    timestamp = track.updated_ts if now is None else now
+    eta = eta_range_minutes(track)
+    eta_s = f"~{eta[0]}–{eta[1]} хв" if eta else "ETA невідомий"
+    lines = [f"🔴 {type_short_uk(track, tax)} летить на Чернігів, {eta_s}. В укриття."]
+    if user_location:
+        location = " ".join(user_location.split())
+        lines.append(f"Розташування відносно тебе: {location[:500]}")
+    lines.extend([f"Видано: {datetime.fromtimestamp(timestamp, KYIV):%d.%m.%Y %H:%M:%S} (Київ)", SOURCE_LINE])
+    event = warning_event(track, revision=revision, now=timestamp) if track.last else None
+    return WarningText(_caption(lines), event)
+
+
+def end_text(track: Track, reason: str | None = None, *, now: int | None = None) -> str:
+    reasons = {
+        TargetStatus.LOST: "втрачена з моніторингу", TargetStatus.SHOT_DOWN: "збита",
+        TargetStatus.HIT: "завершила рух (за повідомленням про влучання)", TargetStatus.LEFT_AREA: "залишила зону",
+    }
+    reason = reason or reasons.get(track.status) or ("більше не відстежується (трек закрито)" if track.closed else None)
+    if reason is None:
+        raise ValueError("an end message requires a closed/lost track or an explicit reason")
+    timestamp = track.updated_ts if now is None else now
+    return _caption([
+        f"✅ Загроза для Чернігова минула: ціль {' '.join(reason.split())[:500]}.",
+        f"Видано: {datetime.fromtimestamp(timestamp, KYIV):%d.%m.%Y %H:%M:%S} (Київ)", SOURCE_LINE,
+    ])
 
 
 class AlertEngine:
@@ -100,6 +142,12 @@ class AlertEngine:
         if t.alerted or t.closed:
             return None
         f = self.features(t, now)
+        if self.p.heading_to_city:
+            if not f["stated_to_city"]:
+                return Decision(now, t.id, False, "not_stated_to_city", f)
+            if self.last_alert_ts is not None and now - self.last_alert_ts < self.p.global_cooldown_s:
+                return Decision(now, t.id, False, "cooldown", f)
+            return self._warn(t, now, f, "heading_to_city")
         explicit = bool(f["explicit_threat_sources"]) or f["stated_to_city"]
         d = f["dist_km"]
         candidate = explicit or (d is not None and d <= self.p.candidate_km)
@@ -127,9 +175,13 @@ class AlertEngine:
 
         if reasons_no:
             return Decision(now, t.id, False, ",".join(reasons_no), f)
-        t.alerted = True
+        return self._warn(t, now, f, "threat")
+
+    def _warn(self, track: Track, now: int, features: dict, reason: str) -> Decision:
+        text = alert_text(track, self.tax, now=now)
+        track.alerted = True
         self.last_alert_ts = now
-        return Decision(now, t.id, True, "threat", f, alert_text(t, self.tax))
+        return Decision(now, track.id, True, reason, features, text)
 
     def threat_ids(self, tracks: list[Track], now: int) -> set[int]:
         return {t.id for t in tracks if not t.closed and (
@@ -137,3 +189,40 @@ class AlertEngine:
 
     def policy_dict(self) -> dict:
         return asdict(self.p)
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import sys
+    from pathlib import Path
+
+    from .cli import main as legacy_main
+    from .config import ROOT
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args or args[0] != "backtest":
+        return legacy_main(args)
+    parser = argparse.ArgumentParser(prog="threatmap backtest")
+    parser.add_argument("--exports", default=str(ROOT / "kb" / "data-samples" / "exports"))
+    parser.add_argument("--db", default=":memory:")
+    parser.add_argument("--start", help="YYYY-MM-DD (Kyiv time)")
+    parser.add_argument("--end", help="YYYY-MM-DD (Kyiv time)")
+    parser.add_argument("--sources", help="comma-separated source keys")
+    parser.add_argument("--explain", type=int, default=0)
+    parser.add_argument("--llm-cache")
+    parser.add_argument("--policy", choices=("heading_to_city", "placeholder"), default="placeholder")
+    options = parser.parse_args(args[1:])
+
+    from .backtest import explain_false, run_backtest
+
+    score, pipe = run_backtest(
+        options.exports, options.db, options.start, options.end,
+        policy=AlertPolicy(heading_to_city=options.policy == "heading_to_city"),
+        sources=options.sources.split(",") if options.sources else None,
+        llm_cache=Path(options.llm_cache) if options.llm_cache else None,
+    )
+    print(score.summary())
+    if options.explain:
+        for line in explain_false(pipe, options.explain):
+            print("  ", line)
+    return 0
