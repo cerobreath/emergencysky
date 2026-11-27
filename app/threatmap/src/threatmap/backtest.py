@@ -94,7 +94,7 @@ def score(alert_ts: list[int], truth: list[Truth], start: int, end: int) -> Scor
 
 
 async def _replay(exports_dir: Path, db: str, start: int | None, end: int | None, policy: AlertPolicy | None,
-                  sources: list[str]) -> tuple[Pipeline, RecordingSender]:
+                  sources: list[str], llm=None) -> tuple[Pipeline, RecordingSender]:
     streams = []
     for key in sources:
         p = exports_dir / EXPORTS[key] / "result.json"
@@ -102,7 +102,7 @@ async def _replay(exports_dir: Path, db: str, start: int | None, end: int | None
             streams.append(read_export(p, key))
     msgs = merge_streams(*streams)
     sender = RecordingSender()
-    pipe = Pipeline(Store(db), sender, policy=policy)
+    pipe = Pipeline(Store(db), sender, llm=llm, policy=policy)
     n = 0
     for m in msgs:
         if (start and m.ts < start) or (end and m.ts > end):
@@ -116,15 +116,32 @@ async def _replay(exports_dir: Path, db: str, start: int | None, end: int | None
 
 
 def run_backtest(exports_dir: str | Path, db: str = ":memory:", start: str | None = None, end: str | None = None,
-                 policy: AlertPolicy | None = None, sources: list[str] | None = None) -> tuple[Score, Pipeline]:
+                 policy: AlertPolicy | None = None, sources: list[str] | None = None,
+                 llm_cache: Path | None = None) -> tuple[Score, Pipeline]:
     s_ts = int(datetime.fromisoformat(start).replace(tzinfo=KYIV).timestamp()) if start else None
     e_ts = int(datetime.fromisoformat(end).replace(tzinfo=KYIV).timestamp()) if end else None
-    pipe, sender = asyncio.run(_replay(Path(exports_dir), db, s_ts, e_ts, policy, sources or list(EXPORTS)))
+    chosen = sources or list(EXPORTS)
+    llm = asyncio.run(_prefetched_llm(Path(exports_dir), s_ts, e_ts, policy, chosen, llm_cache)) if llm_cache else None
+    pipe, sender = asyncio.run(_replay(Path(exports_dir), db, s_ts, e_ts, policy, chosen, llm))
     rows = pipe.store.q("SELECT ts FROM decisions WHERE send=1 ORDER BY ts")
     alert_ts = [r["ts"] for r in rows]
     span = pipe.store.q("SELECT MIN(ts) a, MAX(ts) b FROM messages")[0]
     sc = score(alert_ts, load_truth(), s_ts or span["a"], e_ts or span["b"])
     return sc, pipe
+
+
+async def _prefetched_llm(exports_dir: Path, start: int | None, end: int | None, policy: AlertPolicy | None,
+                          sources: list[str], cache: Path):
+    from .config import Settings
+    from .llm.deepseek import DeepSeekParser
+    from .llm.prefetch import CachedLLM, RecordingLLM, fetch_all, summary_json
+
+    recorder = RecordingLLM()
+    await _replay(exports_dir, ":memory:", start, end, policy, sources, recorder)
+    settings = Settings.from_env()
+    answers = await fetch_all(DeepSeekParser(settings.deepseek_api_key), recorder.requests, cache)
+    print("llm", summary_json({k: answers[k] for k in recorder.requests}))
+    return CachedLLM(answers)
 
 
 def explain_false(pipe: Pipeline, limit: int = 10) -> list[str]:

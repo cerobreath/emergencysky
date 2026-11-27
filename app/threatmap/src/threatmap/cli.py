@@ -14,7 +14,10 @@ from .store import Store
 def cmd_backtest(a) -> int:
     from .backtest import explain_false, run_backtest
 
-    sc, pipe = run_backtest(a.exports, a.db, a.start, a.end, sources=a.sources.split(",") if a.sources else None)
+    from pathlib import Path as _Path
+
+    sc, pipe = run_backtest(a.exports, a.db, a.start, a.end, sources=a.sources.split(",") if a.sources else None,
+                            llm_cache=_Path(a.llm_cache) if a.llm_cache else None)
     print(sc.summary())
     if a.explain:
         print("\nЛожные (первые):")
@@ -180,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--end", help="YYYY-MM-DD (Kyiv time)")
     b.add_argument("--sources", help="comma-separated: alpha,bravo,group,citychat,charlie,delta")
     b.add_argument("--explain", type=int, default=0, help="print N false alerts with features")
+    b.add_argument("--llm-cache", help="parse with DeepSeek (prefetched in parallel, cached in this file)")
     b.set_defaults(func=cmd_backtest)
 
     tu = sub.add_parser("tune", help="phase 3: choose the alert policy on a log-only backtest (--db)")
