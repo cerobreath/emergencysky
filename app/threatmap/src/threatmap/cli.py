@@ -176,6 +176,17 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="threatmap")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    from .demo import cmd_demo, parse_subscriber
+
+    demo = sub.add_parser("demo", help="replay exports to address subscribers without LLM calls")
+    demo.add_argument("--start", required=True, help="YYYY-MM-DD HH:MM (Kyiv time)")
+    demo.add_argument("--end", required=True, help="YYYY-MM-DD HH:MM (Kyiv time)")
+    demo.add_argument("--speed", type=float, default=10)
+    demo.add_argument("--exports", default=str(ROOT / "kb/data-samples/exports"))
+    demo.add_argument("--db", help="subscriber SQLite database; offline default is in memory")
+    demo.add_argument("--fake-subscriber", action="append", type=parse_subscriber, default=[])
+    demo.set_defaults(func=cmd_demo)
+
     b = sub.add_parser("backtest", help="replay channel exports through the pipeline and score the alert")
     b.add_argument("--exports", default=str(ROOT / "kb" / "data-samples" / "exports"))
     b.add_argument("--db", default=":memory:")

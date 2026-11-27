@@ -39,8 +39,10 @@ def _city_first(pr) -> bool:
 
 class Pipeline:
     def __init__(self, store: Store, sender: Sender, llm: LLMParser | None = None,
-                 policy: AlertPolicy | None = None, live: bool = False, send_alerts: bool = True, agent=None):
+                 policy: AlertPolicy | None = None, live: bool = False, send_alerts: bool = True, agent=None,
+                 delivery=None):
         self.store = store
+        self.delivery = delivery
         self.sender = sender
         self.llm = llm or NoLLM()
         self.filter = JunkFilter()
@@ -154,7 +156,9 @@ class Pipeline:
                     break
             self.store.save_observation(m, obs, tid)
 
-        for t in (touched if age <= STALE_ALERT_S else []):
+        if self.delivery is not None and self.send_alerts and age <= STALE_ALERT_S:
+            self.delivery.update(list(self.tracker.tracks.values()), m.ts)
+        for t in (touched if age <= STALE_ALERT_S and self.delivery is None else []):
             d = self.alerts.evaluate(t, m.ts)
             if d is None:
                 continue
@@ -174,6 +178,7 @@ class Pipeline:
             ev = None
         if ev is not None:
             self.store.save_explosion(ev)
+        if ev is not None and self.delivery is None:
             text = ev.text()
             if ev.id in self.explosion_msgs:
                 await self.sender.edit(self.explosion_msgs[ev.id], text)
@@ -315,7 +320,9 @@ class Pipeline:
         self.map_dirty |= c.changed
         for t in c.touched:
             self.store.save_track(t)
-        for t in (c.touched if age <= STALE_ALERT_S else []):
+        if self.delivery is not None and self.send_alerts and age <= STALE_ALERT_S:
+            self.delivery.update(list(self.tracker.tracks.values()), ts)
+        for t in (c.touched if age <= STALE_ALERT_S and self.delivery is None else []):
             if t.closed:
                 continue
             d = self.alerts.evaluate(t, ts)
@@ -332,7 +339,7 @@ class Pipeline:
                 self.store.save_sent(ts, "alert", t.id, chat_id, d.text or "")
         for ev in c.explosions:
             self.store.save_explosion(ev)
-            if age > STALE_EXPLOSION_S:
+            if age > STALE_EXPLOSION_S or self.delivery is not None:
                 continue
             text = ev.text()
             if ev.id in self.explosion_msgs:

@@ -1,10 +1,28 @@
 import socket
+import asyncio
 from datetime import UTC, datetime
 
 import pytest
 
 from threatmap.models import PlaceRole, Valued
 from threatmap.tracker import Track, TrackPoint
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    async def sleep(self, delay):
+        self.now += delay
+        await asyncio.sleep(0)
+
+
+@pytest.fixture
+def fake_clock():
+    return FakeClock()
 
 
 @pytest.fixture(autouse=True)

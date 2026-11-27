@@ -122,7 +122,9 @@ def camf_fields(alert: camf.CamfAlert) -> dict:
 
 
 def warning_event(track: Track, revision: int = 1, now: int | None = None, msg_type: str = "Alert",
-                  position_uncertainty_km: float = POSITION_UNCERTAINTY_KM) -> dict:
+                  position_uncertainty_km: float = POSITION_UNCERTAINTY_KM,
+                  ellipse: dict | None = None, eta: list[int] | None = None,
+                  area_description: str = "Зона загрози для Чернігова") -> dict:
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
         raise ValueError("revision must be a positive integer")
     message_types = {"Alert": camf.MessageType.ALERT, "Update": camf.MessageType.UPDATE, "Cancel": camf.MessageType.ALL_CLEAR}
@@ -130,7 +132,8 @@ def warning_event(track: Track, revision: int = 1, now: int | None = None, msg_t
         raise ValueError("msg_type must be Alert, Update or Cancel")
     timestamp = track.updated_ts if now is None else now
     issued = datetime.fromtimestamp(timestamp, UTC)
-    ellipse = warning_ellipse(track, position_uncertainty_km)
+    eta_range = eta if ellipse is not None else eta_range_minutes(track, position_uncertainty_km)
+    ellipse = ellipse or warning_ellipse(track, position_uncertainty_km)
     frame, error_km = camf.from_track(
         lat=ellipse["latitude_deg"], lon=ellipse["longitude_deg"],
         semi_major_km=ellipse["semi_major_km"], semi_minor_km=ellipse["semi_minor_km"],
@@ -148,7 +151,7 @@ def warning_event(track: Track, revision: int = 1, now: int | None = None, msg_t
         "data": {
             "warning_id": f"warning:{track.id}", "track_id": track.id, "revision": revision,
             "status": {"Alert": "warn", "Update": "update", "Cancel": "end"}[msg_type],
-            "observation_ids": list(track.msg_keys), "eta_range_min": eta_range_minutes(track, position_uncertainty_km),
+            "observation_ids": list(track.msg_keys), "eta_range_min": eta_range,
             "cap": {
                 "identifier": identifier, "sender": "threatmap", "sent": issued.isoformat(),
                 "status": "Test", "msgType": msg_type, "scope": "Public",
@@ -157,7 +160,7 @@ def warning_event(track: Track, revision: int = 1, now: int | None = None, msg_t
                     "urgency": "Immediate", "severity": "Severe",
                     "certainty": "Likely" if track.confidence(timestamp) >= 0.55 else "Possible",
                     "instruction": "В укриття.",
-                    "area": [{"areaDesc": "Зона загрози для Чернігова", "polygon": ellipse_polygon(ellipse), "ellipse": ellipse}],
+                    "area": [{"areaDesc": area_description, "polygon": ellipse_polygon(ellipse), "ellipse": ellipse}],
                 }],
             },
             "camf": {

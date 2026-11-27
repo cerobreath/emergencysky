@@ -103,6 +103,31 @@ def end_text(track: Track, reason: str | None = None, *, now: int | None = None)
     ])
 
 
+def address_alert_text(track: Track, risk, ellipse: dict, now: int, revision: int) -> WarningText:
+    import math
+
+    eta = [math.floor(risk.eta_minutes[0]), math.ceil(risk.eta_minutes[1])] if risk.eta_minutes else None
+    eta_text = f"~{eta[0]}–{eta[1]} хв" if eta else "ETA невідомий"
+    tier = {"high": "високий", "elevated": "підвищений", "low": "низький"}[risk.prior_tier]
+    lines = [f"🔴 {type_short_uk(track, default_taxonomy())} летить у твій бік, {eta_text}. В укриття.",
+             "Ти в розрахунковій зоні загрози для обраного місця.",
+             f"Історичний ризик місцевості: {tier}."]
+    if risk.people_in_zone is not None:
+        lines.append(f"Людей у зоні: ≈{risk.people_in_zone:,} (GHSL 2025).")
+    lines.extend([f"Видано: {datetime.fromtimestamp(now, KYIV):%d.%m.%Y %H:%M:%S} (Київ)", SOURCE_LINE])
+    event = warning_event(track, revision=revision, now=now, msg_type="Alert" if revision == 1 else "Update",
+                          ellipse=ellipse, eta=eta, area_description="Розрахункова зона загрози для обраного місця")
+    return WarningText(_caption(lines), event)
+
+
+def address_end_text(track: Track, now: int, reason: str) -> str:
+    return _caption([
+        f"✅ Оновлення загрози для обраного місця: {reason}.",
+        "Це не скасування офіційної повітряної тривоги.",
+        f"Видано: {datetime.fromtimestamp(now, KYIV):%d.%m.%Y %H:%M:%S} (Київ)", SOURCE_LINE,
+    ])
+
+
 class AlertEngine:
     def __init__(self, policy: AlertPolicy | None = None, tax: Taxonomy | None = None):
         self.p = policy or AlertPolicy()

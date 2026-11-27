@@ -4,12 +4,14 @@ version = "0.4.28"
 description = "Personal air-threat map for Chernihiv oblast and a rare, precise alert for Chernihiv city, built from Telegram monitoring channels"
 requires-python = ">=3.12"
 dependencies = [
+    "h3>=4,<5",
     "httpx>=0.27",
     "pillow>=10",
 ]
 
 [project.optional-dependencies]
 live = ["telethon>=1.40"]
+model = ["numpy>=2", "rasterio>=1.4", "shapely>=2"]
 
 [dependency-groups]
 dev = ["pytest>=8"]

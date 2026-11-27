@@ -1,0 +1,16 @@
+{
+  "prior_source": "model/chernihiv/out/risk_prior.json",
+  "prior_fit_cutoff": "2026-08-28T00:00:00+00:00",
+  "population_source": "GHSL GHS_POP_E2025_GLOBE_R2023A, aggregated to H3 resolution 7",
+  "population_bounds": [
+    30.4,
+    50.2,
+    33.6,
+    52.4
+  ],
+  "population_method": "sum of population in cells whose centres fall inside the ellipse; approximate",
+  "hromadas_source": "data/cache/cod_ab_ukraine/ukr_admin_boundaries.geojson_x/ukr_admin3.geojson",
+  "hromada_location_method": "geometric polygon centroid; location is approximate",
+  "hromada_boundaries_tolerance_degrees": 0.0001,
+  "scale_method": "final frozen quantile from gamma=0.005 ACI run; no online coverage guarantee"
+}

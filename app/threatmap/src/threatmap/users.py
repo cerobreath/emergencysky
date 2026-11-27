@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import time
+import math
 from dataclasses import dataclass
+
+import h3
 
 from .store import Store
 
 ADMIN, USER = "admin", "user"
 _COLS = {"role": "role", "name": "name", "active": "active", "msg_id": "live_msg_id", "view": "live_view",
-         "had_targets": "had_targets", "menu": "menu"}
+         "had_targets": "had_targets", "menu": "menu", "latitude": "latitude", "longitude": "longitude",
+         "h3_r10": "h3_r10", "hromada_pcode": "hromada_pcode", "sensitivity": "sensitivity",
+         "quiet_start": "quiet_start", "quiet_end": "quiet_end", "last_alert_ts": "last_alert_ts"}
 
 
 @dataclass
@@ -20,6 +25,14 @@ class User:
     view: str = "auto"
     had_targets: bool = False
     menu: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    h3_r10: str | None = None
+    hromada_pcode: str | None = None
+    sensitivity: str = "standard"
+    quiet_start: str | None = None
+    quiet_end: str | None = None
+    last_alert_ts: int | None = None
 
     @property
     def admin(self) -> bool:
@@ -39,7 +52,8 @@ class Users:
     def _user(self, r) -> User:
         role = ADMIN if r["chat_id"] == self.admin_chat else r["role"]
         return User(r["chat_id"], role, r["name"] or "", bool(r["active"]), r["live_msg_id"], r["live_view"],
-                    bool(r["had_targets"]), r["menu"])
+                    bool(r["had_targets"]), r["menu"], r["latitude"], r["longitude"], r["h3_r10"],
+                    r["hromada_pcode"], r["sensitivity"], r["quiet_start"], r["quiet_end"], r["last_alert_ts"])
 
     def _select(self, where: str = "1", *args) -> list[User]:
         sql = f"SELECT * FROM bot_users WHERE {where} ORDER BY chat_id=? DESC, joined_ts, chat_id"
@@ -70,6 +84,15 @@ class Users:
 
     def deactivate(self, chat: int | str) -> None:
         self.update(chat, active=False)
+
+    def set_location(self, chat: int, latitude: float, longitude: float, hromada_pcode: str | None = None) -> None:
+        if not math.isfinite(latitude) or not math.isfinite(longitude) or not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+            raise ValueError("invalid subscriber coordinates")
+        self.update(chat, latitude=latitude, longitude=longitude,
+                    h3_r10=h3.latlng_to_cell(latitude, longitude, 10), hromada_pcode=hromada_pcode)
+
+    def subscribers(self) -> list[User]:
+        return self._select("active=1 AND latitude IS NOT NULL AND longitude IS NOT NULL AND h3_r10 IS NOT NULL")
 
     def active(self) -> list[User]:
         return self._select("active=1")

@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 import httpx
 
 from .users import User, chat_name
+from .delivery import RateLimiter
 from .warning import WarningText, camf, camf_fields
 
 log = logging.getLogger(__name__)
@@ -103,24 +104,42 @@ class SilentSender(Sender):
 
 
 class RecordingSender(Sender):
-    def __init__(self):
+    def __init__(self, on_delivery=None):
         self.sent: list[dict] = []
+        self.on_delivery = on_delivery
 
-    async def send(self, text, reply_to=None, silent=False, markup=None):
+    def _record(self, action, chat, text):
+        if self.on_delivery:
+            self.on_delivery(action, chat, text)
+
+    async def send(self, text, reply_to=None, silent=False, markup=None, chat=None):
         self.sent.append({"text": text, "reply_to": reply_to, "silent": silent,
-                          "markup": warning_markup(text, markup), "edits": []})
+                          "markup": warning_markup(text, markup), "edits": [], "chat": chat})
+        self._record("send", chat, text)
         return len(self.sent)
 
-    async def edit(self, chat_msg_id, text):
+    async def edit(self, chat_msg_id, text, chat=None):
         self.sent[chat_msg_id - 1]["edits"].append(text)
+        self._record("edit", chat, text)
+        return True
 
-    async def send_photo(self, png, caption="", silent=True, markup=None):
+    async def send_photo(self, png, caption="", silent=True, markup=None, chat=None):
         self.sent.append({"text": caption, "photo": len(png), "silent": silent,
-                          "markup": warning_markup(caption, markup), "edits": []})
+                          "markup": warning_markup(caption, markup), "edits": [], "chat": chat})
+        self._record("send_photo", chat, caption)
         return len(self.sent)
 
-    async def edit_photo(self, chat_msg_id, png, caption="", markup=None):
+    async def edit_photo(self, chat_msg_id, png, caption="", markup=None, chat=None):
         self.sent[chat_msg_id - 1]["edits"].append(caption)
+        self.sent[chat_msg_id - 1]["markup"] = warning_markup(caption, markup)
+        self._record("edit_photo", chat, caption)
+        return True
+
+    async def edit_caption(self, chat_msg_id, text, markup=None, chat=None):
+        self.sent[chat_msg_id - 1]["edits"].append(text)
+        self.sent[chat_msg_id - 1]["markup"] = warning_markup(text, markup)
+        self._record("edit_caption", chat, text)
+        return True
 
 
 class Broadcast(Sender):
@@ -165,6 +184,8 @@ class TelegramBot(Sender):
         self.chat_id = chat_id
         self.http = httpx.AsyncClient(timeout=timeout)
         self._offset = 0
+        self.limiter = RateLimiter()
+        self.subscriptions = None
         self.on_forbidden: Callable[[int | str], None] | None = None
 
     def _failed(self, method: str, status: int, data: dict, chat) -> None:
@@ -176,37 +197,50 @@ class TelegramBot(Sender):
             self.on_forbidden(chat)
 
     async def _call(self, method: str, http_timeout: float | None = None, **params) -> dict:
-        for attempt in range(3):
+        attempt = 0
+        while attempt < 3:
             try:
+                if method.startswith(("send", "edit")):
+                    await self.limiter.acquire(int(params.get("chat_id", self.chat_id)))
                 kw = {"timeout": http_timeout} if http_timeout else {}
                 r = await self.http.post(f"{self.base}/{method}", json=params, **kw)
                 data = r.json()
                 if data.get("ok"):
                     return data["result"]
                 if r.status_code == 429:
-                    await asyncio.sleep(data.get("parameters", {}).get("retry_after", 1))
+                    self.limiter.defer(data.get("parameters", {}).get("retry_after", 1))
+                    if not method.startswith(("send", "edit")):
+                        await self.limiter.sleep(data.get("parameters", {}).get("retry_after", 1))
                     continue
+                if NOT_MODIFIED in data.get("description", ""):
+                    return {"not_modified": True}
                 self._failed(method, r.status_code, data, params.get("chat_id"))
                 return {}
-            except (httpx.HTTPError, ValueError) as e:
-                log.warning("bot %s network error (%s), retry %d", method, e, attempt + 1)
+            except (httpx.HTTPError, ValueError) as error:
+                attempt += 1
+                log.warning("bot %s network error (%s), retry %d", method, type(error).__name__, attempt)
                 await asyncio.sleep(0.5 * (attempt + 1))
         return {}
 
     async def _call_multipart(self, method: str, data: dict, files: dict) -> dict:
-        for attempt in range(3):
+        attempt = 0
+        while attempt < 3:
             try:
+                await self.limiter.acquire(int(data.get("chat_id", self.chat_id)))
                 r = await self.http.post(f"{self.base}/{method}", data=data, files=files or None)
                 res = r.json()
                 if res.get("ok"):
                     return res["result"]
                 if r.status_code == 429:
-                    await asyncio.sleep(res.get("parameters", {}).get("retry_after", 1))
+                    self.limiter.defer(res.get("parameters", {}).get("retry_after", 1))
                     continue
+                if NOT_MODIFIED in res.get("description", ""):
+                    return {"not_modified": True}
                 self._failed(method, r.status_code, res, data.get("chat_id"))
                 return {}
-            except (httpx.HTTPError, ValueError) as e:
-                log.warning("bot %s network error (%s), retry %d", method, e, attempt + 1)
+            except (httpx.HTTPError, ValueError) as error:
+                attempt += 1
+                log.warning("bot %s network error (%s), retry %d", method, type(error).__name__, attempt)
                 await asyncio.sleep(0.5 * (attempt + 1))
         return {}
 
@@ -226,6 +260,12 @@ class TelegramBot(Sender):
         photo.file_id = photo.file_id or _largest(res)
         return res.get("message_id")
 
+    async def edit_caption(self, chat_msg_id, text, markup=None, chat=None):
+        params = {"chat_id": chat or self.chat_id, "message_id": chat_msg_id, "caption": text[:1024]}
+        markup = warning_markup(text, markup)
+        params["reply_markup"] = markup or {"inline_keyboard": []}
+        return bool(await self._call("editMessageCaption", **params))
+
     async def edit_photo(self, chat_msg_id, png, caption="", markup=None, chat=None):
         photo = png if isinstance(png, Photo) else Photo(png)
         markup = warning_markup(caption, markup)
@@ -237,6 +277,7 @@ class TelegramBot(Sender):
         files = {} if photo.file_id else {"map": ("map.png", photo.png, "image/png")}
         res = await self._call_multipart("editMessageMedia", data, files)
         photo.file_id = photo.file_id or _largest(res)
+        return bool(res)
 
     async def delete(self, chat_msg_id: int, chat=None) -> bool:
         return bool(await self._call("deleteMessage", chat_id=chat or self.chat_id, message_id=chat_msg_id))
@@ -266,6 +307,7 @@ class TelegramBot(Sender):
                             users, photo_cmds: frozenset[str] = frozenset({"/map", "/city"}),
                             on_button: Callable[[str, int, User], Awaitable[None]] | None = None,
                             fallback: Callable[[User], Awaitable | str | tuple | None] | None = None) -> None:
+        self.subscriptions = self.subscriptions or SubscriptionFlow(self, users)
         while True:
             updates = await self._call("getUpdates", http_timeout=45, offset=self._offset, timeout=30,
                                        allowed_updates=["message", "callback_query"])
@@ -277,9 +319,11 @@ class TelegramBot(Sender):
                 msg = u.get("message") or {}
                 text = (msg.get("text") or "").strip()
                 chat = msg.get("chat") or {}
-                if not text or "id" not in chat:
+                if "id" not in chat or (not text and "location" not in msg):
                     continue
                 user = users.join(chat["id"], chat_name(chat))
+                if await self.subscriptions.message(msg, user):
+                    continue
                 parts = text.split(maxsplit=1)
                 cmd = parts[0].split("@")[0] if parts else ""
                 arg = parts[1] if len(parts) > 1 else ""
@@ -317,13 +361,17 @@ class TelegramBot(Sender):
         chat = msg.get("chat") or {}
         data = cq.get("data") or ""
         galileo = data.startswith(GALILEO_PREFIX)
-        if "id" not in chat or (not galileo and not on_button):
+        subscription = data.startswith("sub:")
+        if "id" not in chat or (not galileo and not subscription and not on_button):
             return
         user = users.join(chat["id"], chat_name(chat))
         text = ""
         try:
             if galileo:
                 await self.send(galileo_reply(data), reply_to=msg["message_id"], silent=True, chat=user.chat_id)
+            elif subscription:
+                self.subscriptions = self.subscriptions or SubscriptionFlow(self, users)
+                await self.subscriptions.button(data, user)
             else:
                 await on_button(data, msg["message_id"], user)
         except Exception:
@@ -333,3 +381,102 @@ class TelegramBot(Sender):
 
     async def close(self) -> None:
         await self.http.aclose()
+
+
+class SubscriptionFlow:
+    PAGE_SIZE = 8
+    TIERS = {"sensitive": "Чутливий", "standard": "Стандарт", "direct": "Тільки пряма загроза"}
+
+    def __init__(self, bot, users, hromadas=None):
+        from .hromadas import Hromadas
+
+        self.bot, self.users = bot, users
+        self.hromadas = hromadas or Hromadas()
+
+    def location_keyboard(self):
+        return {"keyboard": [[{"text": "📍 Поділитися місцем", "request_location": True}],
+                             [{"text": "/settings"}]], "resize_keyboard": True}
+
+    def hromada_keyboard(self, page: int = 0):
+        pages = max(1, (len(self.hromadas.rows) + self.PAGE_SIZE - 1) // self.PAGE_SIZE)
+        page = min(max(page, 0), pages - 1)
+        rows = [[{"text": row.name_uk, "callback_data": f"sub:hromada:{row.pcode}"}]
+                for row in self.hromadas.rows[page * self.PAGE_SIZE:(page + 1) * self.PAGE_SIZE]]
+        navigation = []
+        if page > 0:
+            navigation.append({"text": "← Назад", "callback_data": f"sub:page:{page - 1}"})
+        if page + 1 < pages:
+            navigation.append({"text": "Далі →", "callback_data": f"sub:page:{page + 1}"})
+        return {"inline_keyboard": [*rows, *([navigation] if navigation else [])]}
+
+    async def settings(self, user: User):
+        user = self.users.get(user.chat_id)
+        quiet = f"{user.quiet_start}–{user.quiet_end}" if user.quiet_start else "вимкнено"
+        text = (f"Чутливість: {self.TIERS[user.sensitivity]}. Тихі години (Київ): {quiet}.\n"
+                "Власні години: /settings quiet 22:00 07:00\n"
+                "Тихі години пропускають лише загрозу за твоїм правилом з ETA до 10 хв.")
+        buttons = [[{"text": name, "callback_data": f"sub:tier:{tier}"}] for tier, name in self.TIERS.items()]
+        buttons.extend([[{"text": "Тихо 22:00–07:00", "callback_data": "sub:quiet:night"},
+                         {"text": "Без тихих годин", "callback_data": "sub:quiet:off"}],
+                        [{"text": "Змінити місце", "callback_data": "sub:page:0"}]])
+        await self.bot.send(text, silent=True, markup={"inline_keyboard": buttons}, chat=user.chat_id)
+
+    async def message(self, message: dict, user: User) -> bool:
+        from .risk import parse_quiet_time
+
+        if "location" in message:
+            location = message["location"]
+            lat, lon = location["latitude"], location["longitude"]
+            self.users.set_location(user.chat_id, lat, lon, self.hromadas.locate(lat, lon))
+            await self.bot.send("Місце збережено. Сповіщення надходитимуть для твоєї адреси.",
+                                silent=True, chat=user.chat_id)
+            await self.settings(user)
+            return True
+        parts = (message.get("text") or "").strip().split()
+        command = parts[0].split("@")[0] if parts else ""
+        if command == "/start":
+            await self.bot.send("Обери місце для адресних сповіщень: поділися геолокацією або обери громаду нижче.",
+                                silent=True, markup=self.location_keyboard(), chat=user.chat_id)
+            await self.bot.send("Обери громаду. Її центр буде приблизним місцем для сповіщень.",
+                                silent=True, markup=self.hromada_keyboard(), chat=user.chat_id)
+            return True
+        if command != "/settings":
+            return False
+        try:
+            if len(parts) == 2 and parts[1] in self.TIERS:
+                self.users.update(user.chat_id, sensitivity=parts[1])
+            elif len(parts) == 3 and parts[1:] == ["quiet", "off"]:
+                self.users.update(user.chat_id, quiet_start=None, quiet_end=None)
+            elif len(parts) == 4 and parts[1] == "quiet":
+                start, end = parse_quiet_time(parts[2]), parse_quiet_time(parts[3])
+                if start == end:
+                    raise ValueError("equal quiet times")
+                self.users.update(user.chat_id, quiet_start=parts[2], quiet_end=parts[3])
+            elif len(parts) != 1:
+                raise ValueError("unknown setting")
+        except ValueError:
+            await self.bot.send("Формат: /settings quiet 22:00 07:00 або /settings quiet off.",
+                                silent=True, chat=user.chat_id)
+            return True
+        await self.settings(user)
+        return True
+
+    async def button(self, data: str, user: User):
+        _, kind, value = data.split(":", 2)
+        if kind == "page":
+            await self.bot.send("Обери громаду (приблизне місце — центр громади):", silent=True,
+                                markup=self.hromada_keyboard(int(value)), chat=user.chat_id)
+            return
+        if kind == "hromada":
+            row = self.hromadas.by_pcode[value]
+            self.users.set_location(user.chat_id, row.latitude, row.longitude, row.pcode)
+            await self.bot.send(f"Збережено: {row.name_uk} громада. Використовується її приблизний центр.",
+                                silent=True, chat=user.chat_id)
+        elif kind == "tier" and value in self.TIERS:
+            self.users.update(user.chat_id, sensitivity=value)
+        elif kind == "quiet" and value in ("night", "off"):
+            self.users.update(user.chat_id, quiet_start="22:00" if value == "night" else None,
+                              quiet_end="07:00" if value == "night" else None)
+        else:
+            raise ValueError("unknown subscription action")
+        await self.settings(user)

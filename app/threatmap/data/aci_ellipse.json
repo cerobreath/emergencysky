@@ -1,0 +1,41 @@
+{
+  "pairs": 623,
+  "target_coverage": 0.9,
+  "fixed_ellipse": {
+    "coverage": 0.747,
+    "median_area_km2": 4273.7
+  },
+  "aci": [
+    {
+      "gamma": 0.005,
+      "evaluated": 593,
+      "coverage": 0.901,
+      "coverage_first_half": 0.912,
+      "coverage_second_half": 0.889,
+      "median_area_km2": 9602.0,
+      "final_alpha": 0.1015,
+      "scale_90": 1.4806939186398225
+    },
+    {
+      "gamma": 0.02,
+      "evaluated": 593,
+      "coverage": 0.895,
+      "coverage_first_half": 0.902,
+      "coverage_second_half": 0.889,
+      "median_area_km2": 10287.5,
+      "final_alpha": 0.046,
+      "scale_90": 2.0273454657411047
+    },
+    {
+      "gamma": 0.05,
+      "evaluated": 593,
+      "coverage": 0.897,
+      "coverage_first_half": 0.899,
+      "coverage_second_half": 0.896,
+      "median_area_km2": 10535.6,
+      "final_alpha": 0.015,
+      "scale_90": 2.7122799079302147
+    }
+  ],
+  "method": "adaptive conformal inference (Gibbs & Candes 2021) on the normalised ellipse distance of the next observed track point"
+}

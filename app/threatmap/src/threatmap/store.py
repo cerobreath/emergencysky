@@ -104,6 +104,24 @@ CREATE TRIGGER IF NOT EXISTS bot_users_role_update BEFORE UPDATE OF role ON bot_
 WHEN NEW.role NOT IN ('admin', 'user') BEGIN SELECT RAISE(ABORT, 'role must be admin or user'); END;
 """,
 }
+MIGRATIONS[8] = """
+ALTER TABLE bot_users ADD COLUMN latitude REAL CHECK(latitude BETWEEN -90 AND 90);
+ALTER TABLE bot_users ADD COLUMN longitude REAL CHECK(longitude BETWEEN -180 AND 180);
+ALTER TABLE bot_users ADD COLUMN h3_r10 TEXT;
+ALTER TABLE bot_users ADD COLUMN hromada_pcode TEXT;
+ALTER TABLE bot_users ADD COLUMN sensitivity TEXT NOT NULL DEFAULT 'standard'
+    CHECK(sensitivity IN ('sensitive', 'standard', 'direct'));
+ALTER TABLE bot_users ADD COLUMN quiet_start TEXT;
+ALTER TABLE bot_users ADD COLUMN quiet_end TEXT;
+ALTER TABLE bot_users ADD COLUMN last_alert_ts INTEGER;
+CREATE TABLE subscriber_deliveries (
+    chat_id INTEGER NOT NULL REFERENCES bot_users(chat_id), track_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 1),
+    ended INTEGER NOT NULL DEFAULT 0, fingerprint TEXT NOT NULL, updated_ts INTEGER NOT NULL,
+    PRIMARY KEY(chat_id, track_id)
+);
+CREATE INDEX ix_subscribers_h3 ON bot_users(h3_r10) WHERE active=1;
+"""
 SCHEMA_VERSION = max(MIGRATIONS)
 
 
@@ -145,6 +163,21 @@ class Store:
 
     def commit(self) -> None:
         self.db.commit()
+
+    def delivery(self, chat_id: int, track_id: int):
+        return self.db.execute(
+            "SELECT * FROM subscriber_deliveries WHERE chat_id=? AND track_id=?", (chat_id, track_id),
+        ).fetchone()
+
+    def save_delivery(self, chat_id: int, track_id: int, message_id: int, revision: int,
+                      ended: bool, fingerprint: str, ts: int) -> None:
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO subscriber_deliveries VALUES (?,?,?,?,?,?,?)",
+                (chat_id, track_id, message_id, revision, int(ended), fingerprint, ts),
+            )
+            if revision == 1:
+                self.db.execute("UPDATE bot_users SET last_alert_ts=? WHERE chat_id=?", (ts, chat_id))
 
     def save_message(self, m, kept: bool, reason: str, kind: str | None, parser: str | None) -> None:
         self.db.execute(

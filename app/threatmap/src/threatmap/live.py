@@ -292,6 +292,9 @@ async def run_live(s: Settings) -> int:
                         resume=resume)
     users = Users(store, s.bot_chat_id)
     out.users, bot.on_forbidden = users, users.deactivate
+    from .targeting import TargetedDelivery
+
+    pipe.delivery = TargetedDelivery(users, bot, now=time.time)
     notes = Broadcast(bot, users, admins=True)
     frames = Frames(pipe)
     if users.get(s.bot_chat_id).menu is None and store.get_kv("menu_keyboard") == MENU_KEYBOARD_VERSION:
@@ -312,8 +315,12 @@ async def run_live(s: Settings) -> int:
         "/city": lambda _, u: show_map(pipe, bot, users, frames, u, "city"),
     }
 
-    tasks = [src.run(), _health(pipe, notes, src, s), _live_map(pipe, bot, users, frames, notes)]
+    tasks = [src.run(), _health(pipe, notes, src, s), _live_map(pipe, bot, users, frames, notes),
+             pipe.delivery.queue.run()]
+    if s.alerts_enabled:
+        tasks.append(pipe.delivery.watch(pipe.tracker))
     menu = list(MENU)
+    menu.append(("settings", "Чутливість і тихі години"))
     if not s.agent_enabled:
         tasks.append(worker())
     if agent_pipe is not None:
