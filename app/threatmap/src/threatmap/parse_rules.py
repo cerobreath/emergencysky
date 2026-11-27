@@ -29,8 +29,10 @@ _ROLE_PATTERNS: list[tuple[PlaceRole, re.Pattern]] = [
 _ADDRESSEE_AFTER = re.compile(r"^\W{0,3}(?:\w+\W+){0,2}?(уважно|обережно|увага|будьте|взяти до уваги|в укриття|сховайтесь)", re.I)
 
 _SHOT = re.compile(r"(\bмінус|\bзбили|\bзбито|\bзбив\b|є збиття|\bзбиття|зарізали|порішав|знешкод|\bсбит|\bдобили|приземлили|"
-                   r"вичьоркуєм|вичеркуєм|\bто наш\b)", re.I)
-_HIT = re.compile(r"(\bприліт|прильот|влучан|\bвпала\b|\bвпав\b|\bпадіння|є влучання|долетів|\bвлучив)", re.I)
+                   r"вичьоркуєм|вичеркуєм|\bто наш\b|\bзнищен|(?<!\w)[-−–]\s*\d+(?!\w)|"
+                   r"\bнема(?:є)?\s+його\b|\bйого\s+(?:вже\s+)?нема(?:є)?\b)", re.I)
+_HIT = re.compile(r"(\bприліт|прильот|влучан|\bвпала\b|\bвпав\b|\bпадіння|є влучання|долетів|\bвлучив|"
+                  r"\bпошкодж|\bзагоріл|\bзайнял)", re.I)
 _LOST = re.compile(r"(не фіксу|не фікс\b|зник|потєряш|загубил|вже нема|нема його|більше не фікс|без подальш\w* фіксац|"
                    r"не спостерігається|більш[е]? нема|відбій по ць|вже не літає)", re.I)
 _LEFT = re.compile(r"(вийшов на|вилітає на|вилетів на|пішов на|вилітати на|улітає на|відлетів)", re.I)
@@ -63,7 +65,7 @@ _OBLAST_CLEAR = re.compile(r"(по області (?:поки |наразі )?ч
 _LAUNCH = re.compile(r"(\bпуск|\bпуски|вихід балістики|вихід ракет|зліт)", re.I)
 _OFFICIAL = re.compile(r"(повітряна тривога|відбій повітряної тривоги|відбій тривоги)", re.I)
 _PIECE_SPLIT = re.compile(
-    r"(?:\n+|(?<=[.!?;])\s+|,\s+(?=(?:другий|інший|інші|ще|новий|нові|ця|цей|той|та|\+?\d+\s|пара|1\s)))",
+    r"(?:\n+|(?<!звич\.)(?<!розвід\.)(?<=[.!?;])\s+|,\s+(?=(?:другий|інший|інші|ще|новий|нові|ця|цей|той|та|\+?\d+\s|пара|1\s)))",
     re.I,
 )
 _COUNT_WORDS = {"пара": 2, "обидва": 2, "обидві": 2, "двоє": 2, "троє": 3, "два": 2, "дві": 2, "три": 3,
@@ -75,7 +77,8 @@ _ABBR = r"(?:[А-ЯІЇЄҐ]\.\s?[А-ЯІЇЄҐ]\.?|[А-ЯІЇЄҐ]-[А-ЯІЇЄ
 _PHRASE = rf"(?:{_ABBR}|{_CAPW}(?:\s+{_CAPW})?)"
 _PLACE_GROUP = re.compile(rf"{_PHRASE}(?:\s*/\s*{_PHRASE})*")
 _LOWER_AFTER_PREP = re.compile(
-    r"(?:\bна|\bдо|\bз|\bвід|\bбіля|\bповз|\bнад|в районі|у районі|\bв|\bу)\s+([а-яіїєґ][а-яіїєґ'\-]{3,})", re.I
+    r"(?:\bна|\bдо|\bз|\bвід|\bбіля|\bповз|\bнад|в районі|у районі|\bв|\bу)\s+"
+    r"([а-яіїєґ][а-яіїєґ'\-]{3,}(?:\s*[/,]\s*[а-яіїєґ][а-яіїєґ'\-]{3,})*)", re.I
 )
 _STOP_LEAD = {w.lower() for w in ("На", "До", "З", "Із", "Від", "Біля", "Повз", "Над", "В", "У", "Через", "Далі", "Ще",
                                   "Новий", "Нові", "Реактивний", "Реактивні", "Звичайний", "Звичайні", "Дрон", "Дрони",
@@ -83,7 +86,7 @@ _STOP_LEAD = {w.lower() for w in ("На", "До", "З", "Із", "Від", "Бі�
                                   "Всі", "Пара", "Верхній", "Другий", "Інший", "Також", "Загально", "Увага", "Мінус")}
 _KYIV = re.compile(r"(Київ|Києв|Киев|Київщин)", re.I)
 _CITY_POS_BEFORE = re.compile(r"(над|в районі|у районі|біля|поблизу|околиц\w*)\s*$", re.I)
-_LIST_JOIN = re.compile(r"^\s*(?:,|та|і|й|або|чи)\s*$", re.I)
+_LIST_JOIN = re.compile(r"^\s*(?:/|,|та|і|й|або|чи)\s*$", re.I)
 _OFFICIAL_DISTRICT = re.compile(r"([А-ЯІЇЄҐ][а-яіїєґ'\-]+(?:-[А-ЯІЇЄҐ][а-яіїєґ'\-]+)? район)")
 _NOT_PLACE_CAPS = {"Реактивний", "Реактивні", "Новий", "Нові", "Ще", "Далі", "Дрон", "Дрони", "Шахед", "Балістика",
                    "Бандероль", "Пара", "Всі", "Все", "Увага", "Обережно", "Уважно", "Зараз", "Поки", "Без", "По",
@@ -136,12 +139,13 @@ class RuleParser:
                 found.append((start, m.end(), group, resolved))
         taken = [(s, e) for s, e, _, _ in found]
         for m in _LOWER_AFTER_PREP.finditer(seg):
-            s, e = m.start(1), m.end(1)
-            if any(a <= s < b for a, b in taken):
-                continue
-            cands = self.gaz.candidates(m.group(1))
-            if cands and max(c.mentions for c in cands) >= 20:
-                found.append((s, e, m.group(1), [m.group(1)]))
+            for part in re.finditer(r"[а-яіїєґ][а-яіїєґ'\-]{3,}", m.group(1), re.I):
+                s, e = m.start(1) + part.start(), m.start(1) + part.end()
+                if any(a <= s < b for a, b in taken):
+                    continue
+                cands = self.gaz.candidates(part.group())
+                if cands and max(c.mentions for c in cands) >= 20:
+                    found.append((s, e, part.group(), [part.group()]))
         found.sort()
         kyiv_seg = bool(_KYIV.search(seg)) and not re.search(r"Черніг", seg)
         out: list[PlaceRef] = []
@@ -156,33 +160,24 @@ class RuleParser:
             prev_end = e
             if _ADDRESSEE_AFTER.search(seg[e:e + 40]) and role in (PlaceRole.AT,):
                 role = PlaceRole.ADDRESSEE
-            ref = self._ref(raw, role, parts)
-            if kyiv_seg and ref.kind and "Чернігів" in (ref.kind + " " + (ref.name or "")) and ref.name != CITY_NAME:
-                continue
-            if ref.name == CITY_NAME and ref.role == PlaceRole.AT:
-                if not (_CITY_POS_BEFORE.search(seg[max(0, s - 16):s]) or re.match(r"\s+на\s+[А-ЯІЇЄҐ]", seg[e:])):
-                    ref.role = PlaceRole.ADDRESSEE
-            out.append(ref)
+            for part in parts:
+                ref = self._ref(part, role)
+                if kyiv_seg and ref.kind and "Чернігів" in (ref.kind + " " + (ref.name or "")) and ref.name != CITY_NAME:
+                    continue
+                if ref.name == CITY_NAME and ref.role == PlaceRole.AT:
+                    if not (_CITY_POS_BEFORE.search(seg[max(0, s - 16):s]) or re.match(r"\s+на\s+[А-ЯІЇЄҐ]", seg[e:])):
+                        ref.role = PlaceRole.ADDRESSEE
+                out.append(ref)
         return out
 
-    def _ref(self, raw: str, role: PlaceRole, parts: list[str]) -> PlaceRef:
-        resolved = []
-        ambiguous = False
-        for p in parts:
-            place, amb = self.gaz.resolve(p)
-            if place:
-                resolved.append(place)
-                ambiguous |= amb
+    def _ref(self, raw: str, role: PlaceRole) -> PlaceRef:
+        place, ambiguous = self.gaz.resolve(raw)
         ref = PlaceRef(raw=raw, role=role, ambiguous=ambiguous)
-        if not resolved:
+        if place is None:
             return ref
-        ref.name = resolved[0].name
-        ref.kind = resolved[0].kind
-        ref.alternatives = [p.name for p in resolved[1:]]
-        pts = [p.latlon for p in resolved if p.latlon]
-        if pts:
-            ref.lat = sum(p[0] for p in pts) / len(pts)
-            ref.lon = sum(p[1] for p in pts) / len(pts)
+        ref.name = place.name
+        ref.kind = place.kind
+        ref.lat, ref.lon = place.lat, place.lon
         return ref
 
     def _types(self, seg: str) -> list[str]:
@@ -319,6 +314,10 @@ class RuleParser:
             t.text_time = f"{int(tm.group(1)):02d}:{tm.group(2)}" if tm else None
             res.targets.append(t)
         res.targets = _merge_fragments(res.targets)
+
+        places = [self.gaz.resolve(p.name or p.raw)[0] for t in res.targets for p in t.places]
+        if places and all(place and place.outside_monitoring_area for place in places):
+            return ParseResult(msg=msg, kind=MessageKind.CHATTER, drop_reason="outside_monitoring_area")
 
         if _OBLAST_CLEAR.search(text) and not any(t.places for t in res.targets):
             res.kind = MessageKind.ALL_CLEAR

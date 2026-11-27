@@ -83,7 +83,13 @@ class Taxonomy:
         for m in self._re.finditer(text):
             alias = m.group(1).lower()
             if alias in _RISKY and not m.group(1).isupper():
-                continue
+                zala_context = alias in {"зала", "зали"} and (
+                    m.group(1)[0].isupper()
+                    or re.search(r"дрон|бпла|розвід|развєд|летить|летять|заліта|проліта|курс", text, re.I)
+                    or re.search(r"(?:\bна|\bдо|\bнад|\bбіля|\bповз|[ву] районі?)\s+[А-ЯІЇЄҐ]", text)
+                )
+                if not zala_context:
+                    continue
             out.append(TypeMatch(self.alias_map[alias], m.start(), m.end(), alias))
         return out
 

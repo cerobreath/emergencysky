@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -26,6 +27,7 @@ _RULES = [
     ("я", "й"), ("ен", "ни"), ("ям", "я"), ("ей", "і"), ("еї", "ея"),
 ]
 _RANK = {"city": 0, "town": 1, "village": 2, "hamlet": 3}
+_OUTSIDE_MONITORING_AREA = re.compile(r"київ|києв|киев|житомир", re.I)
 STOP = {"азс", "ланцет", "ту", "шахед", "реактивний", "балістика", "бандероль", "увага", "уважно", "обережно",
         "зараз", "далі", "новий", "нові", "ще", "все", "всі", "пара", "мінус", "почули", "чисто", "район"}
 
@@ -44,6 +46,12 @@ class Place:
     @property
     def in_oblast(self) -> bool:
         return self.kind.startswith("НП:") or "Чернігівська" in self.area
+
+    @property
+    def outside_monitoring_area(self) -> bool:
+        if self.in_oblast or "анклав" in self.kind:
+            return False
+        return bool(_OUTSIDE_MONITORING_AREA.search(f"{self.name} {self.kind} {self.area}"))
 
     @property
     def rank(self) -> int:
