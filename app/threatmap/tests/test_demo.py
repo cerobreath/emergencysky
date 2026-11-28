@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 from datetime import datetime, timezone
 
 import pytest
@@ -6,12 +7,14 @@ import pytest
 from threatmap.demo import parse_subscriber, replay
 from threatmap import confirmation, demo
 
+SYNTHETIC_RAID = Path(__file__).resolve().parents[1] / "examples" / "synthetic-raid"
 
-def test_november_16_demo_delivers_only_to_inside_fake_subscriber(fake_clock):
+
+def test_synthetic_raid_delivers_only_to_inside_fake_subscriber(fake_clock):
     result = asyncio.run(replay(
         "2030-01-16 12:15", "2030-01-16 12:55", 10,
         fake_subscribers=[(51.4941, 31.29433, "sensitive"), (49.84, 24.03, "sensitive")],
-        clock=fake_clock, sleep=fake_clock.sleep,
+        clock=fake_clock, sleep=fake_clock.sleep, exports=SYNTHETIC_RAID,
     ))
     assert result.messages > 0
     assert result.sender.sent
@@ -50,7 +53,7 @@ def test_demo_confirmation_mode_selects_runner(mode, fake_clock, monkeypatch):
     result = asyncio.run(replay(
         "2030-01-16 12:15", "2030-01-16 12:55", 1000,
         fake_subscribers=[(51.5, 31.29, "standard"), (50.59, 32.39, "direct")],
-        clock=fake_clock, sleep=fake_clock.sleep, confirmation=mode,
+        clock=fake_clock, sleep=fake_clock.sleep, confirmation=mode, exports=SYNTHETIC_RAID,
     ))
     assert len(calls) == 1
     assert len(result.confirmations) == 1

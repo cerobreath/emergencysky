@@ -87,7 +87,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ```bash
 cd app/threatmap
-env -u BOT_TOKEN .venv/bin/threatmap demo --start "2030-01-16 12:15" --end "2030-01-16 12:55" --speed 1 --feed-port 8787
+env -u BOT_TOKEN SOURCE_KINDS=alpha=channel,bravo=channel,citychat=city_chat .venv/bin/threatmap demo --exports examples/synthetic-raid --start "2030-01-16 12:15" --end "2030-01-16 12:55" --speed 1 --feed-port 8787
 ```
 
 Enter `http://<computer-ip>:8787` as the server address in the app. On WSL2 the phone cannot reach the WSL address directly: use mirrored networking or a `netsh interface portproxy` rule on Windows. Live mode serves the same feed when `FEED_PORT` is set.

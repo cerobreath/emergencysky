@@ -1,8 +1,6 @@
-# Bot: local run with Docker Compose
+# Bot in Docker Compose
 
-Prerequisites:
-- `~/.config/threatmap/threatmap.env` with `BOT_TOKEN=…` from @BotFather, plus `TG_API_ID`, `TG_API_HASH` and `TG_SESSION_STRING` for live channel reading. File mode 600, never committed.
-- For the demo, the replay exports: run `python3 -I model/chernihiv/replay/build_inputs.py` once to create `app/threatmap/kb/data-samples/exports` from `data/telegram`.
+The compose file reads settings from `app/threatmap/.env`. Copy `app/threatmap/.env.example` there and fill in `BOT_TOKEN`; the live mode also needs `TG_API_ID`, `TG_API_HASH`, `TG_SESSION_STRING` and `SOURCES`. Point `THREATMAP_ENV` at another file to keep secrets outside the checkout.
 
 ```sh
 cd infra/bot
@@ -12,6 +10,6 @@ docker compose up -d bot
 docker compose logs -f bot
 ```
 
-- `demo` replays the 16.01.2030 strike into the bot at 10× speed. Subscribers are whoever pressed /start in the bot.
-- `bot` is the live mode: it reads monitoring channels and sends alerts.
-- Do not run the live bot and another client on the same Telegram session at the same time: the session gets revoked (AUTH_KEY_DUPLICATED).
+- `demo` replays the synthetic raid in `app/threatmap/examples/synthetic-raid` at 10x speed. Everyone who pressed /start in your bot receives the warnings.
+- `bot` is the live mode: it reads the sources you listed in `SOURCES` and sends warnings.
+- One Telegram session cannot serve two clients at once. Running the live bot and another client on the same session revokes it with `AUTH_KEY_DUPLICATED`.

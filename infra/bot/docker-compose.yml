@@ -1,24 +1,24 @@
-name: cassini-bot
+name: emergencysky
 services:
   bot:
     build:
       context: ../..
       dockerfile: infra/bot/Dockerfile
-    image: cassini/threatmap-bot:dev
+    image: emergencysky/bot:dev
     env_file:
-      - ${HOME}/.config/threatmap/threatmap.env
+      - ${THREATMAP_ENV:-../../app/threatmap/.env}
     volumes:
       - bot-var:/repo/app/threatmap/var
-      - ../../app/threatmap/kb:/repo/app/threatmap/kb:ro
     restart: unless-stopped
   demo:
     profiles: ["demo"]
-    image: cassini/threatmap-bot:dev
+    image: emergencysky/bot:dev
     env_file:
-      - ${HOME}/.config/threatmap/threatmap.env
+      - ${THREATMAP_ENV:-../../app/threatmap/.env}
+    environment:
+      SOURCE_KINDS: alpha=channel,bravo=channel,citychat=city_chat
     volumes:
       - bot-var:/repo/app/threatmap/var
-      - ../../app/threatmap/kb:/repo/app/threatmap/kb:ro
-    command: ["demo", "--start", "2030-01-16 12:15", "--end", "2030-01-16 12:55", "--speed", "10"]
+    command: ["demo", "--exports", "examples/synthetic-raid", "--start", "2030-01-16 12:15", "--end", "2030-01-16 12:55", "--speed", "10"]
 volumes:
   bot-var:
