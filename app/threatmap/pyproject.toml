@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-live = ["telethon>=1.40"]
+live = ["telethon>=1.40", "qrcode>=7"]
 model = ["rasterio>=1.4", "shapely>=2"]
 
 [dependency-groups]
