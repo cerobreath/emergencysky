@@ -1,6 +1,6 @@
 import json
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from math import isfinite
 from pathlib import Path
 
@@ -109,7 +109,7 @@ def evaluate_promotion(champion_scores, challenger_scores, coverage, active_drif
 
 def append_decision(path, decision, context=None):
     record = {
-        "recorded_at": datetime.now(timezone.utc).isoformat(),
+        "recorded_at": datetime.now(UTC).isoformat(),
         "decision": decision.to_dict(),
         "context": {} if context is None else context,
     }

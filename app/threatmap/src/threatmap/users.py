@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import time
 import math
+import time
 from dataclasses import dataclass
 
 import h3
@@ -74,7 +74,9 @@ class Users:
         self.store.db.execute("UPDATE bot_users SET active=1, name=COALESCE(NULLIF(?, ''), name) WHERE chat_id=?",
                               (name, chat))
         self.store.db.commit()
-        return self.get(chat)
+        user = self.get(chat)
+        assert user is not None
+        return user
 
     def update(self, chat: int | str, **fields) -> None:
         sets = ", ".join(f"{_COLS[k]}=?" for k in fields)

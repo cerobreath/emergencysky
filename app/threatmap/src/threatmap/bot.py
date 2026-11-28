@@ -8,8 +8,8 @@ from dataclasses import dataclass
 
 import httpx
 
-from .users import User, chat_name
 from .delivery import RateLimiter
+from .users import User, chat_name
 
 log = logging.getLogger(__name__)
 NOT_MODIFIED = "message is not modified"
@@ -17,6 +17,7 @@ NOT_MODIFIED = "message is not modified"
 
 MENU_BUTTONS = {"🗺 Область": "/map", "🏙 Чернігів": "/city", "📊 Статистика": "/stats", "💸 Витрати": "/cost"}
 ADMIN_CMDS = frozenset({"/cost"})
+CommandHandler = Callable[[str, User], Awaitable | str | tuple | None]
 
 
 def menu_keyboard(admin: bool = False) -> dict:
@@ -50,7 +51,7 @@ class Sender:
                    markup: dict | None = None) -> int | None:
         raise NotImplementedError
 
-    async def edit(self, chat_msg_id: int, text: str) -> None:
+    async def edit(self, chat_msg_id: int | None, text: str) -> None:
         raise NotImplementedError
 
     async def send_photo(self, png: bytes, caption: str = "", silent: bool = True,
@@ -186,7 +187,7 @@ class TelegramBot(Sender):
         self.http = httpx.AsyncClient(timeout=timeout)
         self._offset = 0
         self.limiter = RateLimiter()
-        self.subscriptions = None
+        self.subscriptions: SubscriptionFlow | None = None
         self.on_forbidden: Callable[[int | str], None] | None = None
 
     def _failed(self, method: str, status: int, data: dict, chat) -> None:
@@ -203,8 +204,8 @@ class TelegramBot(Sender):
             try:
                 if method.startswith(("send", "edit")):
                     await self.limiter.acquire(int(params.get("chat_id", self.chat_id)))
-                kw = {"timeout": http_timeout} if http_timeout else {}
-                r = await self.http.post(f"{self.base}/{method}", json=params, **kw)
+                timeout = http_timeout if http_timeout else httpx.USE_CLIENT_DEFAULT
+                r = await self.http.post(f"{self.base}/{method}", json=params, timeout=timeout)
                 data = r.json()
                 if data.get("ok"):
                     return data["result"]
@@ -329,7 +330,7 @@ class TelegramBot(Sender):
     async def chat_action(self, action: str, chat=None) -> None:
         await self._call("sendChatAction", chat_id=chat or self.chat_id, action=action)
 
-    async def poll_commands(self, handlers: dict[str, Callable[[str, User], Awaitable | str | tuple | None]],
+    async def poll_commands(self, handlers: dict[str, CommandHandler],
                             users, photo_cmds: frozenset[str] = frozenset({"/map", "/city"}),
                             on_button: Callable[[str, int, User], Awaitable[None]] | None = None,
                             fallback: Callable[[User], Awaitable | str | tuple | None] | None = None) -> None:

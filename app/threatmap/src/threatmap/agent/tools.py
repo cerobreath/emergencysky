@@ -6,6 +6,7 @@ import math
 import operator
 import re
 from dataclasses import dataclass, field
+from typing import NotRequired, TypedDict
 
 from ..config import CITY_LATLON, NEAR_RING_KM, is_channel, is_group, source_profile
 from ..gazetteer import Gazetteer, Place
@@ -154,6 +155,15 @@ class ToolError(Exception):
     pass
 
 
+class PlaceInfo(TypedDict):
+    place: str
+    name: str
+    kind: str
+    area: str | None
+    km_to_city: NotRequired[float]
+    no_coords: NotRequired[bool]
+
+
 @dataclass
 class Turn:
     state: MapState
@@ -177,8 +187,8 @@ class Turn:
         self.places[pid] = p
         return pid
 
-    def place_info(self, p: Place) -> dict:
-        d = {"place": self.issue(p), "name": p.name, "kind": p.kind, "area": p.area or None}
+    def place_info(self, p: Place) -> PlaceInfo:
+        d: PlaceInfo = {"place": self.issue(p), "name": p.name, "kind": p.kind, "area": p.area or None}
         if p.latlon:
             d["km_to_city"] = round(dist_to_city_km(p.latlon), 1)
         else:
@@ -226,12 +236,12 @@ class Turn:
             return ref
         try:
             tid = self.state.resolve(int(str(ref).lstrip("Tt")))
-        except ValueError:
-            raise ToolError(f"{ref}: невідомий id цілі")
+        except ValueError as error:
+            raise ToolError(f"{ref}: невідомий id цілі") from error
         t = self.state.tracks.get(tid)
         if t is None:
             raise ToolError(f"T{tid}: такої цілі немає")
-        if t.closed and not (t in self.state.quiet_streams(self.now)):
+        if t.closed and t not in self.state.quiet_streams(self.now):
             raise ToolError(f"T{tid}: ціль закрита")
         return f"T{tid}"
 
@@ -302,10 +312,10 @@ class Turn:
             return []
         if not 2 <= len(route) <= ROUTE_MAX:
             raise ToolError(f"route: від 2 до {ROUTE_MAX} місць по порядку (звідки → куди)")
-        out = []
+        out: list[tuple[float, float, str]] = []
         for pid in route:
             p = self._place(str(pid).strip())
-            if not p.latlon:
+            if p.lat is None or p.lon is None:
                 raise ToolError(f"route: {p.name} без координат — пропусти його")
             if m and not self._named_in(p, m):
                 raise ToolError(f"route: {p.name} немає в {m.key} чи його reply")
@@ -378,7 +388,7 @@ class Turn:
         try:
             return {"value": calc(expr), "note": "пораховано агентом: не для карти й алерту"}
         except (ValueError, SyntaxError, ZeroDivisionError, OverflowError, TypeError) as e:
-            raise ToolError(f"calc: {e}")
+            raise ToolError(f"calc: {e}") from e
 
     def t_map(self) -> dict:
         from .prompt import state_block
@@ -460,7 +470,7 @@ class Turn:
 
         v, h = kinematics(t.last.latlon, t.last.ts, (pt[0], pt[1]), m.ts)
         km, dt = haversine_km(t.last.latlon, (pt[0], pt[1])), m.ts - t.last.ts
-        if v is None:
+        if v is None or h is None:
             return {"speed_kmh": "?", "basis": f"{km:.0f} км за {dt / 60:.1f} хв — замало для швидкості"}
         limits = {x: f"{c.speed_typical}, max {c.speed_max}" for x in t.type_candidates
                   if (c := self.tax.types.get(x)) and (c.speed_typical or c.speed_max)}
@@ -516,15 +526,19 @@ class Turn:
 
     def t_city_event(self, kind, msg, why) -> dict:
         m = self._msg(msg)
-        if kind == "threat" and is_group(m.source):
-            raise ToolError("одна група без каналу не ставить загрозу місту")
+        if kind == "threat":
+            assert m is not None
+            if is_group(m.source):
+                raise ToolError("одна група без каналу не ставить загрозу місту")
         return self._stage({"op": "city_event", "kind": kind, "msg": msg, "why": why})
 
     def t_report_explosion(self, where, status, quote, msg, hedged=True) -> dict:
         m = self._msg(msg)
-        if where == "city" and not _BOOM.search(_FORECAST.sub(" ", m.text or "")):
-            raise ToolError(f"{msg}: у тексті немає слова про вибух («вибух», «почули», «приліт», «збили», «гучно»…). "
-                            "«Акустично», «акуст», «чути дрон», «гуде» — це звук дрона, тобто позиція цілі, не вибух")
+        if where == "city":
+            assert m is not None
+            if not _BOOM.search(_FORECAST.sub(" ", m.text or "")):
+                raise ToolError(f"{msg}: у тексті немає слова про вибух («вибух», «почули», «приліт», «збили», «гучно»…). "
+                                "«Акустично», «акуст», «чути дрон», «гуде» — це звук дрона, тобто позиція цілі, не вибух")
         return self._stage({"op": "explosion", "where": where, "status": status, "hedged": hedged, "quote": quote,
                             "msg": msg})
 

@@ -9,12 +9,14 @@ from pathlib import Path
 from fontTools import subset
 from fontTools.ttLib import TTFont
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
-sys.path[:0] = [str(ROOT), str(ROOT / "app/threatmap/src")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "app/threatmap/src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from app.camf import Hazard, Instructions, encode, from_track, to_bitstring
 from threatmap.galileo_card import field_slices
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
 
 FONT_DIRS = [Path(p) for p in os.environ.get(
     "FONT_DIRS", "/mnt/c/Windows/Fonts:/mnt/c/Users/cerobreath/AppData/Local/Microsoft/Windows/Fonts:~/.local/share/fonts"
@@ -155,7 +157,7 @@ def camf(t):
     c.text(0, 22, "One warning, 122 bits", 17, t["ink"], font="euh")
     c.text(0, 44, "Galileo EWSS Common Alert Message Format, Issue 1.2 · encoded by app/camf", 13, t["muted"])
     x, spans = 0.0, {}
-    for code, name, start, value in fields:
+    for code, _name, start, value in fields:
         x0 = x
         for offset, bit in enumerate(value):
             delay = (start + offset) / len(bits) * 3.3

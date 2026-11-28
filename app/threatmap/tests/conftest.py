@@ -1,5 +1,5 @@
-import socket
 import asyncio
+import socket
 from datetime import UTC, datetime
 
 import pytest

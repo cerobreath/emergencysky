@@ -3,9 +3,8 @@ from datetime import datetime
 import h3
 import pytest
 
-from threatmap.population import PopulationGrid
-
 from threatmap.models import Valued
+from threatmap.population import PopulationGrid
 from threatmap.risk import KYIV, address_eta, default_risk_model, ellipse_contains, in_quiet_hours, load_prior, tier_allows
 from threatmap.users import User
 from threatmap.warning import ellipse_polygon, project_position, warning_ellipse

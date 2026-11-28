@@ -63,8 +63,8 @@ class JunkFilter:
         promo = next((r for r, p in _JUNK[:2] if p.search(bare)), None)
         if promo and len(bare) > 60:
             rest = "\n".join(
-                l for l in text.split("\n")
-                if not any(p.search(l) for _, p in _JUNK[:2]) and not re.search(r"https?://|t\.me/", l)
+                line for line in text.split("\n")
+                if not any(p.search(line) for _, p in _JUNK[:2]) and not re.search(r"https?://|t\.me/", line)
             ).strip()
             if rest and _KEEP.search(rest) and not any(p.search(rest) for _, p in _JUNK[:2]):
                 return FilterResult(True, "mixed_promo_stripped", rest)

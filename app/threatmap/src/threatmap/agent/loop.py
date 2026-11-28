@@ -15,9 +15,8 @@ from ..store import Store
 from ..taxonomy import Taxonomy
 from .persist import dump, load
 from .prompt import PROMPT_VERSION, new_block, snapshot, system_prompt
-from .tools import _hhmm
 from .state import Commit, MapState
-from .tools import FINISH_ONLY, TOOLS, ToolError, Turn, dumps
+from .tools import FINISH_ONLY, TOOLS, ToolError, Turn, _hhmm, dumps
 
 log = logging.getLogger(__name__)
 API_URL = "https://api.deepseek.com/chat/completions"
@@ -48,7 +47,7 @@ class TurnResult:
 class Agent:
     state: MapState
     store: Store
-    api_key: str
+    api_key: str | None
     gaz: Gazetteer
     tax: Taxonomy
     rings: list = field(default_factory=list)
@@ -74,6 +73,7 @@ class Agent:
     async def _call(self, messages: list[dict], tools: list[dict], timeout: float) -> dict:
         body = {"model": self.model, "messages": messages, "tools": tools, "thinking": {"type": "disabled"},
                 "temperature": 0, "max_tokens": 1500}
+        assert self.http is not None
         r = await asyncio.wait_for(
             self.http.post(API_URL, json=body, headers={"Authorization": f"Bearer {self.api_key}"}), timeout)
         r.raise_for_status()
@@ -118,7 +118,7 @@ class Agent:
             tools = FINISH_ONLY if last else TOOLS
             try:
                 j = await self._call(messages, tools, min(CALL_TIMEOUT_S, left))
-            except (httpx.HTTPError, asyncio.TimeoutError, json.JSONDecodeError, ValueError) as e:
+            except (TimeoutError, httpx.HTTPError, json.JSONDecodeError, ValueError) as e:
                 res.error = f"api: {type(e).__name__}: {str(e)[:120]}"
                 res.api_failed = res.rounds == 0
                 break
@@ -188,6 +188,7 @@ class Agent:
         cur = self.store.db.execute(
             "INSERT INTO agent_runs (ts, wall_ts, msg_keys, reason, prompt_version) VALUES (?,?,?,?,?)",
             (now, time.time(), dumps([m.key for m in new]), reason, PROMPT_VERSION))
+        assert cur.lastrowid is not None
         return cur.lastrowid
 
     def _log_round(self, run_id: int, rnd: int, new: list[RawMessage], u: dict, cost: float, j: dict) -> None:
@@ -212,4 +213,5 @@ class Agent:
              len(turn.ops), res.fingerprint, run_id))
 
     async def close(self) -> None:
+        assert self.http is not None
         await self.http.aclose()

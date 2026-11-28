@@ -2,16 +2,17 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import TypedDict
 
 from ..explosions import ExplosionEvent
 from ..gazetteer import STOP, Gazetteer, Place
 from ..geo import dist_to_city_km, haversine_km
-from ..motion import estimate, nearest_place, route_dist_km, track_dist_km
 from ..models import RawMessage
+from ..motion import estimate, nearest_place, route_dist_km, track_dist_km
 from ..taxonomy import Taxonomy
 from ..tracker import Track, eta_minutes
 from .state import MapState
-from .tools import Turn, _hhmm, dumps, msg_dict
+from .tools import PlaceInfo, Turn, _hhmm, dumps, msg_dict
 
 log = logging.getLogger(__name__)
 PROMPT_VERSION = "agent-v8"
@@ -91,8 +92,35 @@ def find_places(text: str, gaz: Gazetteer, limit: int = 12) -> dict[str, list[Pl
     return out
 
 
-def _track_line(t: Track, now: int, state: MapState) -> dict:
-    d = {"track": f"T{t.id}", "types": t.type_candidates or "?", "status": t.status.value}
+class EstimateInfo(TypedDict):
+    near: str
+    km_from_last: int
+    km_to_city: int
+    min_since_seen: int
+
+
+class TrackLine(TypedDict, total=False):
+    track: str
+    types: list[str] | str
+    status: str
+    count: int
+    stream: str
+    pts: list[list[str]]
+    km_to_city: int
+    est_now: EstimateInfo
+    heading: int
+    speed_kmh: int
+    speed_basis: str
+    eta_min: int
+    dest: list[str]
+    origin: str
+    city_threat: dict[str, str]
+    lost_min: int
+    updated: str
+
+
+def _track_line(t: Track, now: int, state: MapState) -> TrackLine:
+    d: TrackLine = {"track": f"T{t.id}", "types": t.type_candidates or "?", "status": t.status.value}
     if t.count:
         d["count"] = t.count
     if t.route:
@@ -105,15 +133,15 @@ def _track_line(t: Track, now: int, state: MapState) -> dict:
     if est:
         d["est_now"] = {"near": nearest_place(state.gaz, est.latlon) or "?", "km_from_last": round(est.km),
                         "km_to_city": round(dist_to_city_km(est.latlon)), "min_since_seen": round(est.age_min)}
-    if t.heading.known:
+    if t.heading.value is not None:
         d["heading"] = int(t.heading.value)
-    if t.speed.known:
+    if t.speed.value is not None:
         d["speed_kmh"] = int(t.speed.value)
         b = state.speed_basis.get(t.id)
         if b:
             d["speed_basis"] = f"{b[0]:.0f} км за {b[1] / 60:.1f} хв"
     eta = eta_minutes(t)
-    if eta.known:
+    if eta.value is not None:
         d["eta_min"] = round(eta.value)
     if t.stated_to:
         d["dest"] = t.stated_to
@@ -177,7 +205,7 @@ def new_block(turn: Turn, new: list[RawMessage], edits: dict[str, str] | None = 
             d["written_from_it"] = [f"T{st.resolve(i)}" for i in st.msg_to_tracks.get(m.key, [])]
         lines.append(dumps(d))
     parts.append("НОВІ повідомлення:\n" + "\n".join(lines))
-    found: dict[str, list[dict]] = {}
+    found: dict[str, list[PlaceInfo]] = {}
     located: list[Place] = []
     for m in new:
         texts = [m.text]
@@ -189,23 +217,26 @@ def new_block(turn: Turn, new: list[RawMessage], edits: dict[str, str] | None = 
             located += [p for p in cands[:1] if p.latlon]
     if found:
         parts.append("Місця (place_id):\n" + "\n".join(dumps({"text": k, "candidates": v}) for k, v in found.items()))
-    cands = []
+    candidates: list[tuple[int, Track]] = []
     for t in st.active(turn.now):
         if not located:
             break
         if t.route:
-            d = round(min(route_dist_km(t.route, p.latlon) for p in located))
+            distances = [route_dist_km(t.route, latlon) for p in located if (latlon := p.latlon) is not None]
+            assert all(distance is not None for distance in distances)
+            distance_km = round(min(distance for distance in distances if distance is not None))
         elif t.last:
             est = estimate(t, turn.now, st.tax, st.gaz)
-            d = round(min(min(haversine_km(t.last.latlon, p.latlon), haversine_km(est.latlon, p.latlon) if est else 1e9)
-                          for p in located))
+            last = t.last
+            distance_km = round(min(min(haversine_km(last.latlon, latlon), haversine_km(est.latlon, latlon) if est else 1e9)
+                                    for p in located if (latlon := p.latlon) is not None))
         else:
             continue
-        if d <= 60:
-            cands.append((d, t))
-    if cands:
+        if distance_km <= 60:
+            candidates.append((distance_km, t))
+    if candidates:
         parts.append("Кандидати для склейки (ціль: км до місця з нового повідомлення): " + ", ".join(
-            f"T{t.id} {d} км" for d, t in sorted(cands, key=lambda x: x[0])[:6]))
+            f"T{t.id} {d} км" for d, t in sorted(candidates, key=lambda x: x[0])[:6]))
     try:
         origins = from_block(turn, new)
     except Exception:
@@ -222,7 +253,7 @@ FROM_NEAR_KM = 20
 
 def from_block(turn: Turn, new: list[RawMessage]) -> str:
     lines, seen = [], set()
-    active = [t for t in turn.state.active(turn.now) if t.last]
+    active = [(t, last) for t in turn.state.active(turn.now) if (last := t.last) is not None]
     for m in new:
         for g in _FROM.finditer(m.text or ""):
             words = g.group(1).split()
@@ -236,11 +267,11 @@ def from_block(turn: Turn, new: list[RawMessage]) -> str:
             if not place.latlon:
                 lines.append(f"{phrase}: місце без координат — за ним ціль не знайти")
                 continue
-            near = sorted(((haversine_km(t.last.latlon, place.latlon), t) for t in active), key=lambda x: x[0])
-            near = [(d, t) for d, t in near if d <= FROM_NEAR_KM][:3]
+            near = sorted(((haversine_km(last.latlon, place.latlon), t, last) for t, last in active), key=lambda x: x[0])
+            near = [(d, t, last) for d, t, last in near if d <= FROM_NEAR_KM][:3]
             lines.append(f"{phrase}: " + (", ".join(
-                f"T{t.id} (остання точка {t.last.place} о {_hhmm(t.last.ts)}, {d:.0f} км"
-                f"{', не фіксується' if t.status.value == 'lost' else ''})" for d, t in near)
+                f"T{t.id} (остання точка {last.place} о {_hhmm(last.ts)}, {d:.0f} км"
+                f"{', не фіксується' if t.status.value == 'lost' else ''})" for d, t, last in near)
                 if near else f"цілей ближче {FROM_NEAR_KM} км немає"))
     return "Звідки (цілі, що востаннє були біля місця «від …»):\n" + "\n".join(lines) if lines else ""
 

@@ -46,10 +46,10 @@ class Track:
     points: list[TrackPoint] = field(default_factory=list)
     stated_to: list[str] = field(default_factory=list)
     origin: str | None = None
-    speed_stated: Valued = field(default_factory=Valued)
-    altitude: Valued = field(default_factory=Valued)
-    speed: Valued = field(default_factory=Valued)
-    heading: Valued = field(default_factory=Valued)
+    speed_stated: Valued[float | str] = field(default_factory=Valued)
+    altitude: Valued[float | str] = field(default_factory=Valued)
+    speed: Valued[float] = field(default_factory=Valued)
+    heading: Valued[float] = field(default_factory=Valued)
     msg_keys: list[str] = field(default_factory=list)
     source_hits: dict[str, int] = field(default_factory=dict)
     group_authors: set[str] = field(default_factory=set)
@@ -125,14 +125,16 @@ class Tracker:
 
     def _gate_km(self, track: Track, obs: TargetObs, dt: int) -> float:
         classes = {self.tax.cls(x) for x in (track.type_candidates or obs.type_candidates)}
-        vmax = max((_VMAX.get(c, 250) for c in classes), default=400) if classes else 400
+        vmax = max((_VMAX.get(c, 250) if c is not None else 250 for c in classes), default=400) if classes else 400
         reach = vmax * max(dt, 60) / 3600 * 1.3 + 15
         cap = ASSOC_MAX_KM_FAST if classes & _FAST_CLASSES else ASSOC_MAX_KM
         return min(cap, reach)
 
     def _speed_cap(self, t: Track) -> float | None:
         caps = [self.tax.max_speed_kmh(x) for x in t.type_candidates]
-        return max(caps) if caps and all(caps) else None
+        if not caps or not all(caps):
+            return None
+        return max(cap for cap in caps if cap is not None)
 
     def _position(self, obs: TargetObs):
         for role in (PlaceRole.AT, PlaceRole.VIA):
@@ -178,7 +180,13 @@ class Tracker:
         with_pts = [t for t in tracks if t.last]
         if not with_pts:
             return tracks[0]
-        return min(with_pts, key=lambda t: haversine_km(t.last.latlon, (pos.lat, pos.lon)))
+
+        def distance(t: Track) -> float:
+            last = t.last
+            assert last is not None
+            return haversine_km(last.latlon, (pos.lat, pos.lon))
+
+        return min(with_pts, key=distance)
 
     def update(self, pr: ParseResult) -> list[Track]:
         msg = pr.msg
@@ -227,7 +235,7 @@ class Tracker:
             t.points.append(TrackPoint(now, pos.lat, pos.lon, pos.name or pos.raw, pos.role, msg.source, msg.key))
             if prev:
                 v, h = kinematics(prev.latlon, prev.ts, (pos.lat, pos.lon), now)
-                if v is not None:
+                if v is not None and h is not None:
                     v = min(v, self._speed_cap(t) or v)
                     t.speed, t.heading = Valued(float(round(v)), "computed"), Valued(float(round(h)), "computed")
             t.lost_since = None
@@ -241,7 +249,7 @@ class Tracker:
             t.status = obs.status if obs.status != TargetStatus.MOVING else TargetStatus.MOVING
 
 
-def eta_minutes(track: Track) -> Valued:
+def eta_minutes(track: Track) -> Valued[float]:
     if not track.last or not isinstance(track.speed.value, (int, float)):
         return Valued()
     d = dist_to_city_km(track.last.latlon)

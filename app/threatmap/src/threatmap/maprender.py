@@ -5,7 +5,7 @@ import math
 import os
 from dataclasses import dataclass
 from datetime import datetime
-from functools import lru_cache
+from functools import cache, lru_cache
 from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
@@ -15,11 +15,10 @@ from .config import CITY_LATLON, NEAR_RING_KM
 from .gazetteer import default_gazetteer
 from .geo import ORIGINS, bearing_deg, dist_to_city_km, haversine_km
 from .models import TargetStatus
-from .motion import (KYIV_LATLON, NEAR_GUARD_KM, Estimate, course, dest_latlon, estimate, pale,
-                     pawn_spots, track_dist_km)
+from .motion import NEAR_GUARD_KM, Estimate, course, estimate, pale, pawn_spots, track_dist_km
 from .taxonomy import Taxonomy, default_taxonomy
 from .tiles import ATTRIBUTION, basemap, lonlat_to_px
-from .tracker import Track
+from .tracker import Track, TrackPoint
 
 KYIV = ZoneInfo("Europe/Kyiv")
 SAME_SPOT_KM = 3
@@ -49,15 +48,23 @@ def headcount(tracks: list[Track]) -> int:
     return sum(t.count or 1 for t in tracks)
 
 
-def _tail_spots(t: Track, now: int) -> list:
+def _tail_spots(t: Track, now: int) -> list[TrackPoint]:
     recent = [p for p in t.points if now - p.ts <= TAIL_S] or t.points[-1:]
-    spots = []
+    spots: list[TrackPoint] = []
     for p in recent:
         if spots and haversine_km(spots[-1].latlon, p.latlon) < SAME_SPOT_KM:
             spots[-1] = p
         else:
             spots.append(p)
     return spots[-6:]
+
+
+@dataclass
+class _Pill:
+    priority: int
+    positions: list[tuple[float, float]]
+    text: str
+    color: tuple[int, ...]
 
 
 W, H = 1080, 1350
@@ -299,7 +306,7 @@ def _sprite(shape: str, color: tuple, heading: float | None, r: float) -> tuple[
         base_font = _font(10, True)
         f = ImageFont.truetype(base_font.path, int(R * 0.8)) if hasattr(base_font, "path") else base_font
         ImageDraw.Draw(spr).text((c, c + R * 0.03), "?", fill=BG + (255,), font=f, anchor="mm")
-    spr = spr.resize((n // _K, n // _K), Image.LANCZOS)
+    spr = spr.resize((n // _K, n // _K), Image.Resampling.LANCZOS)
     box = spr.getchannel("A").getbbox() or (0, 0, 1, 1)
     return spr.crop(box), half, box[0], box[1]
 
@@ -330,7 +337,7 @@ def _catmull_rom(pts: list[tuple[float, float]], per_seg: int = 24) -> list[tupl
         for k in range(per_seg):
             t = t1 + (t2 - t1) * k / per_seg
 
-            def lerp(a, b, ta, tb):
+            def lerp(a, b, ta, tb, t=t):
                 w = (t - ta) / (tb - ta)
                 return (a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w)
 
@@ -360,12 +367,12 @@ def _tail(img: Image.Image, pts: list[tuple[float, float]], color, w_head: float
     curve = _catmull_rom(pts)
     if len(curve) < 2:
         return
-    seg = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(curve, curve[1:])]
+    seg = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(curve, curve[1:], strict=False)]
     total = sum(seg) or 1
     mask, (ox, oy) = _layer(curve, w_head * 4)
     md = ImageDraw.Draw(mask)
     s = 0.0
-    for (a, b), L in zip(zip(curve, curve[1:]), seg):
+    for (a, b), L in zip(zip(curve, curve[1:], strict=False), seg, strict=True):
         s += L
         t = s / total
         alpha = int(255 * (0.06 + 0.94 * t ** 1.4))
@@ -378,9 +385,9 @@ def _tail(img: Image.Image, pts: list[tuple[float, float]], color, w_head: float
 
 
 def _along(curve: list[tuple[float, float]], frac: float) -> tuple[float, float, float]:
-    seg = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(curve, curve[1:])]
+    seg = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(curve, curve[1:], strict=False)]
     goal, s = frac * sum(seg), 0.0
-    for (a, b), L in zip(zip(curve, curve[1:]), seg):
+    for (a, b), L in zip(zip(curve, curve[1:], strict=False), seg, strict=True):
         if s + L >= goal and L > 0:
             k = (goal - s) / L
             return a[0] + k * (b[0] - a[0]), a[1] + k * (b[1] - a[1]), math.degrees(math.atan2(b[0] - a[0], a[1] - b[1]))
@@ -440,7 +447,7 @@ def _dotted_polygon(img: Image.Image, pts: list[tuple[float, float]], color, dot
     md = ImageDraw.Draw(mask)
     if fill_alpha:
         md.polygon(pts, fill=fill_alpha)
-    for a, b in zip(pts, pts[1:] + pts[:1]):
+    for a, b in zip(pts, pts[1:] + pts[:1], strict=True):
         n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / step))
         for i in range(n):
             x, y = a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n
@@ -452,7 +459,7 @@ def _dotted_polygon(img: Image.Image, pts: list[tuple[float, float]], color, dot
 RECIPIENT_C = (32, 224, 242)
 
 
-def _recipient_mark(img: Image.Image, placer: "Placer", x: float, y: float) -> None:
+def _recipient_mark(img: Image.Image, placer: Placer, x: float, y: float) -> None:
     _dot(img, x, y, 13 * SS, RECIPIENT_C)
     d = ImageDraw.Draw(img)
     d.ellipse([x - 13 * SS, y - 13 * SS, x + 13 * SS, y + 13 * SS], outline=WHITE, width=4 * SS)
@@ -478,7 +485,7 @@ class Placer:
         self.rects.append(r)
 
     def reserve_line(self, pts: list[tuple[float, float]], w: float, step: float = 10 * SS) -> None:
-        for a, b in zip(pts, pts[1:]):
+        for a, b in zip(pts, pts[1:], strict=False):
             k = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / step))
             for i in range(k + 1):
                 x, y = a[0] + (b[0] - a[0]) * i / k, a[1] + (b[1] - a[1]) * i / k
@@ -486,8 +493,8 @@ class Placer:
 
 
 def _pill_rect(d, x, y, text, anchor, size):
-    l, t, r, b = d.textbbox((0, 0), text, font=_font(size, True))
-    w, h = r - l + 30 * SS, b - t + 20 * SS
+    left, t, r, b = d.textbbox((0, 0), text, font=_font(size, True))
+    w, h = r - left + 30 * SS, b - t + 20 * SS
     x0 = x if anchor == "l" else x - w / 2 if anchor == "m" else x - w
     return (x0, y - h / 2, x0 + w, y + h / 2)
 
@@ -507,9 +514,9 @@ def _place_pill(d, placer: Placer, hx, hy, text, bg, fg, size=30) -> bool:
 
 def _place_text(d, placer: Placer, x, y, text, size, fill, bold=False) -> bool:
     f = _font(size, bold)
-    l, t, r, b = d.textbbox((0, 0), text, font=f, anchor="lm")
+    left, t, r, b = d.textbbox((0, 0), text, font=f, anchor="lm")
     for dx, anc in ((12 * SS, "l"), (-12 * SS, "r")):
-        w = r - l
+        w = r - left
         x0 = x + dx if anc == "l" else x + dx - w
         rect = (x0 - 4 * SS, y + t - 4 * SS, x0 + w + 4 * SS, y + b + 4 * SS)
         if placer.free(rect):
@@ -530,9 +537,9 @@ def _place_name(name: str | None) -> str:
 
 def _city_labels(pr: Proj) -> list[tuple[str, float, float]]:
     out = []
-    for key, places in default_gazetteer().by_name.items():
+    for places in default_gazetteer().by_name.values():
         for p in places:
-            if p.latlon and p.mentions >= 60 and p.kind.startswith("НП") and 4 < dist_to_city_km(p.latlon) < 60:
+            if p.lat is not None and p.lon is not None and p.mentions >= 60 and p.kind.startswith("НП") and 4 < dist_to_city_km((p.lat, p.lon)) < 60:
                 x, y = pr(p.lat, p.lon)
                 if 0 < x < W * SS and TOP * SS < y < H * SS:
                     out.append((p.name, p.lat, p.lon))
@@ -556,7 +563,7 @@ def track_color(t: Track, tax: Taxonomy):
 
 
 def _dim(col, k: float):
-    return tuple(int(b + (c - b) * k) for c, b in zip(col, BG))
+    return tuple(int(b + (c - b) * k) for c, b in zip(col, BG, strict=True))
 
 
 def _threat_ring(img: Image.Image, pts: list[tuple[float, float]], r: float) -> None:
@@ -584,7 +591,7 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
     live = [t for t in alive if t.last and not t.route]
     threatened = any(t.id in threat_ids for t in alive) or city_alarm
     if view == "auto":
-        near = [t for t in alive if t.id in threat_ids and ((d := track_dist_km(t)) is None or d <= CITY_ZOOM_KM)]
+        near = [t for t in alive if t.id in threat_ids and ((dist := track_dist_km(t)) is None or dist <= CITY_ZOOM_KM)]
         view = "city" if (near or city_alarm) else "oblast"
     gaz = default_gazetteer()
     ests: dict[int, Estimate] = {t.id: e for t in live if (e := estimate(t, now, tax, gaz))}
@@ -604,7 +611,7 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
 
     for ring in oblast_rings():
         d.line([pr(lat, lon) for lon, lat in ring], fill=(120, 140, 185), width=3 * SS)
-    side_pills = []
+    side_pills: list[_Pill] = []
     if vp.name == "oblast":
         for origin, what in _from_side(alive, tax).items():
             edge = origin_edge(origin)
@@ -615,7 +622,7 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
             b = math.radians(brg)
             q = (exit_pt[0] + 9 * math.cos(b) / 111.32, exit_pt[1] + 9 * math.sin(b) / (111.32 * math.cos(math.radians(exit_pt[0]))))
             _text(d, pr(*q), "?", 40, ORIGIN_GRAY, True, "mm")
-            side_pills.append((2, *pr(*exit_pt), f"{what} · з боку {ORIGIN_FROM[origin]}", ORIGIN_GRAY))
+            side_pills.append(_Pill(2, [pr(*exit_pt)], f"{what} · з боку {ORIGIN_FROM[origin]}", ORIGIN_GRAY))
     cx, cy = pr(*CITY_LATLON)
     if not zone:
         _dotted_circle(img, (cx, cy), pr.km(NEAR_RING_KM), (255, 110, 130), 2.6 * SS, 15 * SS, fill_alpha=14,
@@ -623,11 +630,13 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
     else:
         _dotted_polygon(img, [pr(lat, lon) for lat, lon in zone], RED, 3.2 * SS, 14 * SS, fill_alpha=46, alpha=230)
     placer = Placer()
-    pills: list[tuple[int, float, float, str, tuple]] = []
-    icons = []
-    rings = []
+    pills: list[_Pill] = []
+    icons: list[tuple[float, float, str, tuple[int, ...], float | None, float]] = []
+    rings: list[tuple[list[tuple[float, float]], float]] = []
     icon_size = 32 if vp.name == "city" else 26
-    ring_r = lambda r: r * 1.5 + 5 * SS
+
+    def ring_r(radius: float) -> float:
+        return radius * 1.5 + 5 * SS
 
     stream_r = icon_size * SS * 0.42
     for t in sorted(streams, key=lambda t: t.id in threat_ids):
@@ -638,19 +647,19 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
         if len(curve) < 2:
             continue
         k = min(t.count or 3, STREAM_PAWNS_MAX)
-        spots = [_along(curve, (i + 0.5) / k) for i in range(k)]
+        stream_spots = [_along(curve, (i + 0.5) / k) for i in range(k)]
         ringed = set()
         if t.id in threat_ids:
-            km = [math.hypot(x - cx, y - cy) / pr.km(1) for x, y, _ in spots]
+            km = [math.hypot(x - cx, y - cy) / pr.km(1) for x, y, _ in stream_spots]
             ringed = {i for i, v in enumerate(km) if v <= NEAR_GUARD_KM} or {min(range(k), key=km.__getitem__)}
         shape = track_shape(t, tax)
-        icons += [(x, y, shape, col, rot, stream_r) for x, y, rot in spots]
+        icons += [(x, y, shape, col, rot, stream_r) for x, y, rot in stream_spots]
         if ringed:
-            rings.append(([spots[i][:2] for i in sorted(ringed)], stream_r))
-        n = f" ~{t.count}" if t.count else ""
-        label = f"{type_short(t, tax)}{n} · {_place_name(t.route[0][2])} → {_place_name(t.route[-1][2])}"
-        pills.append((0 if t.id in threat_ids else 1, [_along(curve, f)[:2] for f in (0.5, 0.35, 0.65, 0.2, 0.8)],
-                      None, label, RED if t.id in threat_ids else col))
+            rings.append(([stream_spots[i][:2] for i in sorted(ringed)], stream_r))
+        stream_count = f" ~{t.count}" if t.count else ""
+        label = f"{type_short(t, tax)}{stream_count} · {_place_name(t.route[0][2])} → {_place_name(t.route[-1][2])}"
+        pills.append(_Pill(0 if t.id in threat_ids else 1, [_along(curve, f)[:2] for f in (0.5, 0.35, 0.65, 0.2, 0.8)],
+                           label, RED if t.id in threat_ids else col))
 
     badge_r = icon_size * SS * 0.5
     for g in sorted(stacks(live, threat_ids, tax), key=lambda g: (g[0].id in threat_ids, g[0].updated_ts)):
@@ -677,30 +686,32 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
             head = spots[0]
         t, n = g[0], headcount(g)
         times = f"×{n} " if n > 1 else ""
-        seen = datetime.fromtimestamp(t.last.ts, KYIV).strftime("%H:%M")
-        label = f"{type_short(t, tax)} {times}· {_place_name(t.last.place)} · {seen}"
-        pills.append((0 if t.id in threat_ids else 1, head[0], head[1], label, RED if t.id in threat_ids else col))
+        last = t.last
+        assert last is not None and head is not None
+        seen = datetime.fromtimestamp(last.ts, KYIV).strftime("%H:%M")
+        label = f"{type_short(t, tax)} {times}· {_place_name(last.place)} · {seen}"
+        pills.append(_Pill(0 if t.id in threat_ids else 1, [head], label, RED if t.id in threat_ids else col))
 
     for pts, r in rings:
         _threat_ring(img, pts, ring_r(r))
     for x, y, shape, col, rot, r in icons:
         _badge(img, x, y, shape, col, rot, r)
-        q = r * 1.3 + 3 * SS
-        placer.reserve((x - q, y - q, x + q, y + q))
+        icon_padding = r * 1.3 + 3 * SS
+        placer.reserve((x - icon_padding, y - icon_padding, x + icon_padding, y + icon_padding))
 
     d.ellipse([cx - 14 * SS, cy - 14 * SS, cx + 14 * SS, cy + 14 * SS], fill=WHITE, outline=RED, width=6 * SS)
     city_size = 40 if vp.name == "city" else 34
     gap = 26 * SS
-    spots = [((cx, cy + gap), "mt"), ((cx, cy - gap), "mb"), ((cx + gap, cy), "lm"), ((cx - gap, cy), "rm")]
-    for xy, anc in spots:
-        l, t_, r_, b_ = d.textbbox(xy, "Чернігів", font=_font(city_size, True), anchor=anc)
-        rect = (l - 6 * SS, t_ - 4 * SS, r_ + 6 * SS, b_ + 6 * SS)
+    city_spots = [((cx, cy + gap), "mt"), ((cx, cy - gap), "mb"), ((cx + gap, cy), "lm"), ((cx - gap, cy), "rm")]
+    for xy, anc in city_spots:
+        left, t_, r_, b_ = d.textbbox(xy, "Чернігів", font=_font(city_size, True), anchor=anc)
+        rect = (left - 6 * SS, t_ - 4 * SS, r_ + 6 * SS, b_ + 6 * SS)
         if placer.free(rect):
             break
     else:
-        xy, anc = spots[0]
-        l, t_, r_, b_ = d.textbbox(xy, "Чернігів", font=_font(city_size, True), anchor=anc)
-        rect = (l - 6 * SS, t_ - 4 * SS, r_ + 6 * SS, b_ + 6 * SS)
+        xy, anc = city_spots[0]
+        left, t_, r_, b_ = d.textbbox(xy, "Чернігів", font=_font(city_size, True), anchor=anc)
+        rect = (left - 6 * SS, t_ - 4 * SS, r_ + 6 * SS, b_ + 6 * SS)
     placer.reserve(rect)
     placer.reserve((cx - 16 * SS, cy - 16 * SS, cx + 16 * SS, cy + 16 * SS))
     _text(d, xy, "Чернігів", city_size, WHITE, True, anc)
@@ -708,11 +719,11 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
         _recipient_mark(img, placer, *pr(*recipient))
         d = ImageDraw.Draw(img)
 
-    for prio, hx, hy, text, col in sorted(pills + side_pills, key=lambda p: p[0]):
-        if vp.name == "city" and prio > 0:
+    for pill in sorted(pills + side_pills, key=lambda p: p.priority):
+        if vp.name == "city" and pill.priority > 0:
             continue
-        for ax, ay in (hx if isinstance(hx, list) else [(hx, hy)]):
-            if _place_pill(d, placer, ax, ay, text, tuple(int(c * 0.22) for c in col), col):
+        for ax, ay in pill.positions:
+            if _place_pill(d, placer, ax, ay, pill.text, tuple(int(c * 0.22) for c in pill.color), pill.color):
                 break
 
     labels = OBLAST_LABELS if vp.name == "oblast" else _city_labels(pr)
@@ -733,7 +744,7 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
     d = ImageDraw.Draw(img)
     d.text((W * SS - 16 * SS, H * SS - 14 * SS), ATTRIBUTION, fill=(120, 130, 150), font=_font(16), anchor="rb")
 
-    out = img.resize((W, H), Image.LANCZOS)
+    out = img.resize((W, H), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     out.save(buf, format="PNG", optimize=True)
     return buf.getvalue()
@@ -767,15 +778,15 @@ def header_time(alive: list[Track], now: int) -> str:
 def _header(img: Image.Image, when: str, status: str, dot) -> None:
     d = ImageDraw.Draw(img)
     f = _font(30, True)
-    l, t, r, b = d.textbbox((0, 0), status, font=f, anchor="lm")
+    left, t, r, b = d.textbbox((0, 0), status, font=f, anchor="lm")
     x0, y0, h = 24 * SS, 24 * SS, 64 * SS
-    _rrect_alpha(img, (x0, y0, x0 + (r - l) + 82 * SS, y0 + h), h / 2, BG, 225)
+    _rrect_alpha(img, (x0, y0, x0 + (r - left) + 82 * SS, y0 + h), h / 2, BG, 225)
     _dot(img, x0 + 32 * SS, y0 + h / 2, 9 * SS, dot)
     d = ImageDraw.Draw(img)
     d.text((x0 + 54 * SS, y0 + h / 2), status, fill=WHITE, font=f, anchor="lm")
     tf = _font(30)
-    l, t, r, b = d.textbbox((0, 0), when, font=tf, anchor="lm")
-    w = (r - l) + 40 * SS
+    left, t, r, b = d.textbbox((0, 0), when, font=tf, anchor="lm")
+    w = (r - left) + 40 * SS
     _rrect_alpha(img, (W * SS - 24 * SS - w, y0, W * SS - 24 * SS, y0 + h), h / 2, BG, 225)
     d = ImageDraw.Draw(img)
     d.text((W * SS - 24 * SS - w / 2, y0 + h / 2), when, fill=LABEL, font=tf, anchor="mm")
@@ -786,7 +797,7 @@ ORIGIN_GRAY = (205, 211, 223)
 ORIGIN_EDGE_KM = 45
 
 
-@lru_cache(maxsize=None)
+@cache
 def origin_edge(origin: str) -> tuple[list[tuple[float, float]], tuple[float, float], float] | None:
     from .maprender_data import oblast_rings
 
@@ -798,7 +809,7 @@ def origin_edge(origin: str) -> tuple[list[tuple[float, float]], tuple[float, fl
 
     def inside(p):
         c = False
-        for (y1, x1), (y2, x2) in zip(ring, ring[1:] + ring[:1]):
+        for (y1, x1), (y2, x2) in zip(ring, ring[1:] + ring[:1], strict=True):
             if (y1 > p[0]) != (y2 > p[0]) and p[1] < (x2 - x1) * (p[0] - y1) / (y2 - y1) + x1:
                 c = not c
         return c
@@ -837,7 +848,7 @@ def _from_side(tracks: list[Track], tax: Taxonomy) -> dict[str, str]:
 
 
 def _speed_text(t: Track) -> str:
-    if t.speed.known:
+    if t.speed.value is not None:
         return f"≈{int(t.speed.value)} км/год"
     if isinstance(t.speed_stated.value, (int, float)):
         return f"{int(t.speed_stated.value)} км/год"

@@ -25,8 +25,8 @@ from .users import Users
 
 def parse_subscriber(value: str) -> tuple[float, float, str]:
     try:
-        latitude, longitude, tier = value.split(",")
-        latitude, longitude = float(latitude), float(longitude)
+        latitude_text, longitude_text, tier = value.split(",")
+        latitude, longitude = float(latitude_text), float(longitude_text)
         if not math.isfinite(latitude) or not -90 <= latitude <= 90 or not math.isfinite(longitude) or not -180 <= longitude <= 180:
             raise ValueError("invalid coordinates")
         if tier not in ("sensitive", "standard", "direct"):
@@ -111,7 +111,7 @@ def cmd_demo(options) -> int:
         raise ValueError("fake subscribers require an offline demo with BOT_TOKEN unset")
     database = options.db or (os.environ.get("DB_PATH", str(ROOT / "var/threatmap.sqlite3")) if token else ":memory:")
     store = Store(database)
-    labels = {}
+    labels: dict[int, int] = {}
 
     def show(action, chat, text):
         labels.setdefault(chat, len(labels) + 1)

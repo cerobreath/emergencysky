@@ -2,15 +2,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import logging
 import json
+import logging
 import os
 import sys
-from pathlib import Path
 
 from .analytics import cost_report, day_window, month_window, stats_report
 from .backtest import TRUTH
-from .config import DEFAULT_EXPORTS, ROOT, Settings
+from .config import DEFAULT_EXPORTS, Settings
 from .store import Store
 
 
@@ -48,9 +47,9 @@ def cmd_model_rollback(a) -> int:
 
 
 def cmd_backtest(a) -> int:
-    from .backtest import explain_false, run_backtest
-
     from pathlib import Path as _Path
+
+    from .backtest import explain_false, run_backtest
 
     sc, pipe = run_backtest(a.exports, a.db, a.start, a.end, sources=a.sources.split(",") if a.sources else None,
                             llm_cache=_Path(a.llm_cache) if a.llm_cache else None, truth=a.truth)
@@ -167,7 +166,8 @@ def cmd_reference_replay(a) -> int:
 def cmd_red_team(a) -> int:
     from .agent import redteam
 
-    report = asyncio.run(redteam.run_all(Settings.from_env().deepseek_api_key))
+    api_key = Settings.from_env().deepseek_api_key
+    report = asyncio.run(redteam.run_all(api_key))
     print(report)
     return 0 if report.endswith("всё выдержал") else 1
 

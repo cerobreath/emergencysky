@@ -144,7 +144,7 @@ async def login(ui: Ui, s: Settings) -> int:
             try:
                 await qr.wait(timeout=30)
                 break
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await qr.recreate()
             except SessionPasswordNeededError:
                 retry = False
@@ -169,7 +169,7 @@ async def login(ui: Ui, s: Settings) -> int:
                 sources.append({"ok": False, "text": f"{name} ({ref}): {type(error).__name__}, вступіть у канал"})
             ui.set(sources=sources)
         missing = sum(not x["ok"] for x in sources)
-        ui.set(phase="done", message=f"Готово, сесію збережено в .env" + (f"; недоступно каналів: {missing}" if missing else ""))
+        ui.set(phase="done", message="Готово, сесію збережено в .env" + (f"; недоступно каналів: {missing}" if missing else ""))
         if ui.terminal:
             for x in sources:
                 print(("  ok   " if x["ok"] else "  FAIL ") + x["text"])

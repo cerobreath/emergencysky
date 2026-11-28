@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 
-def make_agent(store, api_key: str, http=None):
+def make_agent(store, api_key: str | None, http=None):
     from ..gazetteer import default_gazetteer
     from ..maprender_data import oblast_rings
     from ..taxonomy import default_taxonomy

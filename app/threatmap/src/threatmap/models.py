@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Literal
 
 Provenance = Literal["stated", "computed", "prior"]
 
 
 @dataclass
-class Valued:
-    value: float | str | None = None
+class Valued[T: float | str]:
+    value: T | None = None
     source: Provenance | None = None
 
     @property
@@ -37,7 +37,12 @@ class RawMessage:
         return f"{self.source}:{self.msg_id}"
 
 
-class MessageKind(str, Enum):
+class _StringEnum(StrEnum):
+    __str__ = Enum.__str__
+    __format__ = Enum.__format__
+
+
+class MessageKind(_StringEnum):
     TRACK_UPDATE = "track_update"
     OUTCOME = "outcome"
     ALL_CLEAR = "all_clear"
@@ -47,7 +52,7 @@ class MessageKind(str, Enum):
     JUNK = "junk"
 
 
-class PlaceRole(str, Enum):
+class PlaceRole(_StringEnum):
     AT = "at"
     FROM = "from"
     TO = "to"
@@ -55,7 +60,7 @@ class PlaceRole(str, Enum):
     ADDRESSEE = "addressee"
 
 
-class TargetStatus(str, Enum):
+class TargetStatus(_StringEnum):
     MOVING = "moving"
     CIRCLING = "circling"
     LOST = "lost"
@@ -65,7 +70,7 @@ class TargetStatus(str, Enum):
     UNKNOWN = "unknown"
 
 
-class ExplosionStatus(str, Enum):
+class ExplosionStatus(_StringEnum):
     UNCLEAR = "unclear"
     SHOT_DOWN = "shot_down"
     HIT = "hit"
@@ -94,8 +99,8 @@ class TargetObs:
     count: int | None = None
     places: list[PlaceRef] = field(default_factory=list)
     status: TargetStatus = TargetStatus.MOVING
-    speed_kmh: Valued = field(default_factory=Valued)
-    altitude: Valued = field(default_factory=Valued)
+    speed_kmh: Valued[float | str] = field(default_factory=Valued)
+    altitude: Valued[float | str] = field(default_factory=Valued)
     method: str | None = None
     hedge: bool = False
     city_threat_explicit: bool = False

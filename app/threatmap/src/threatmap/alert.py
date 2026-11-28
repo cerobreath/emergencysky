@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from .config import CITY_NAME, NEAR_RING_KM, is_city_chat
 from .geo import dist_to_city_km, heading_to_city
-from .models import TargetStatus, Valued
+from .models import TargetStatus
 from .taxonomy import Taxonomy, default_taxonomy
 from .tracker import Track, eta_minutes
 from .warning import WarningText, eta_range_minutes, warning_event

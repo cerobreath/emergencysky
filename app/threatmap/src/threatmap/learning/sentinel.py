@@ -4,7 +4,7 @@ import json
 import re
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..confirmation import REQUEST_FILE, s1_confidence, s3_confidence
@@ -30,7 +30,7 @@ class Detection:
 
 def utc_timestamp(value: str) -> int:
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return int((parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp())
+    return int((parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).timestamp())
 
 
 def confirmation_event_ts(folder: Path) -> int | None:
@@ -39,7 +39,7 @@ def confirmation_event_ts(folder: Path) -> int | None:
         return utc_timestamp(json.loads(request.read_text(encoding="utf-8"))["event_utc"])
     match = RUN_DIR_NAME.fullmatch(folder.name)
     if match:
-        return int(datetime.strptime(match[1], "%Y%m%dT%H%M").replace(tzinfo=timezone.utc).timestamp())
+        return int(datetime.strptime(match[1], "%Y%m%dT%H%M").replace(tzinfo=UTC).timestamp())
     return None
 
 

@@ -66,10 +66,11 @@ def reload_sources() -> None:
 def _configured_from_env() -> dict[str, SourceProfile]:
     if _profiles is None:
         _load_dotenv(ROOT / ".env")
-        kinds = {key: SourceKind.CHANNEL for key in _parse_sources(os.environ.get("SOURCES", ""))}
+        kinds: dict[str, str] = {key: SourceKind.CHANNEL for key in _parse_sources(os.environ.get("SOURCES", ""))}
         kinds |= _parse_sources(os.environ.get("SOURCE_KINDS", ""))
         weights = {key: float(value) for key, value in _parse_sources(os.environ.get("SOURCE_WEIGHTS", "")).items()}
         configure_sources(kinds, weights)
+    assert _profiles is not None
     return _profiles
 
 
@@ -139,11 +140,12 @@ class Settings:
     feed_port: int | None = None
 
     @classmethod
-    def from_env(cls, env_file: Path | None = None) -> "Settings":
+    def from_env(cls, env_file: Path | None = None) -> Settings:
         _load_dotenv(env_file or ROOT / ".env")
         reload_sources()
         g = os.environ.get
         api_id = g("TG_API_ID")
+        feed_port = g("FEED_PORT")
         return cls(
             tg_api_id=int(api_id) if api_id else None,
             tg_api_hash=g("TG_API_HASH") or None,
@@ -163,5 +165,5 @@ class Settings:
             budget_daily_usd=float(g("BUDGET_DAILY_USD", "1.0")),
             budget_monthly_usd=float(g("BUDGET_MONTHLY_USD", "20.0")),
             feed_host=g("FEED_HOST", "0.0.0.0"),
-            feed_port=int(g("FEED_PORT")) if g("FEED_PORT") else None,
+            feed_port=int(feed_port) if feed_port else None,
         )

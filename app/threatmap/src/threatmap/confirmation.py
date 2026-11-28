@@ -8,7 +8,7 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .config import ROOT
@@ -63,7 +63,7 @@ class Confirmation:
             "type": "ua.chernihiv.confirmation.v1",
             "source": "threatmap/confirmation",
             "id": f"confirmation:{self.event_utc}:{self.area_label}",
-            "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "time": datetime.now(UTC).isoformat(timespec="seconds"),
             "data": {
                 "event_utc": self.event_utc,
                 "area": self.area_label,
@@ -180,7 +180,7 @@ def configured_sensors() -> tuple[tuple[str, ...], int]:
 
 
 def spend_budget(cost: int) -> bool:
-    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    day = datetime.now(UTC).strftime("%Y-%m-%d")
     spent = load_budget(day)
     max_runs = int(os.environ.get("CONFIRMATION_MAX_REAL_PER_DAY", DEFAULT_DAILY_RUNS))
     max_pu = int(os.environ.get("CONFIRMATION_MAX_PU_PER_DAY", DEFAULT_DAILY_PU))
@@ -238,7 +238,7 @@ class ConfirmationJobs:
         area, _ = gazetteer.resolve("Чернігів")
         if area is None or area.latlon is None:
             return
-        event = datetime.fromtimestamp(explosion.ts, timezone.utc)
+        event = datetime.fromtimestamp(explosion.ts, UTC)
         key = (event.isoformat(), area.name)
         if key in self.tasks or key in self.completed:
             return
@@ -260,7 +260,7 @@ class ConfirmationJobs:
         try:
             cached = self.store.confirmation(*key)
             if cached is None:
-                result = await asyncio.to_thread(self.runner, *area.latlon, event, area.name)
+                result = await asyncio.to_thread(self.runner, area.latlon[0], area.latlon[1], event, area.name)
                 self.store.save_confirmation(result.event())
             else:
                 data = cached["data"]
@@ -298,7 +298,7 @@ class ConfirmationJobs:
             place, _ = gazetteer.resolve(row["area"])
             if place is None or place.latlon is None:
                 continue
-            result = await asyncio.to_thread(runner, *place.latlon, event, row["area"])
+            result = await asyncio.to_thread(runner, place.latlon[0], place.latlon[1], event, row["area"])
             if result is None:
                 break
             result.evidence = merged_evidence(result.evidence, stored.get("evidence", []))

@@ -104,6 +104,7 @@ class RiskModel:
         self.store = store
         self.offline_scale = offline_scale(self.data_dir)
         self.prior = load_prior(self.data_dir / "risk_prior_h3r7.csv")
+        self._cached_people_in_zone = lru_cache(maxsize=256)(self._people_in_zone)
         self.population = PopulationGrid.load(self.data_dir / "ghsl_chernihiv_1km.npz", clip_rings=_oblast_rings(self.data_dir))
 
     @property
@@ -120,13 +121,12 @@ class RiskModel:
         return ellipse
 
     def people_in_zone(self, ellipse: dict) -> int | None:
-        return self._people_in_zone(*(ellipse[field] for field in (
+        return self._cached_people_in_zone(*(ellipse[field] for field in (
             "latitude_deg", "longitude_deg", "semi_major_km", "semi_minor_km", "bearing_deg")))
 
-    @lru_cache(maxsize=256)
     def _people_in_zone(self, latitude: float, longitude: float, major: float, minor: float, bearing: float) -> int | None:
         ellipse = dict(zip(("latitude_deg", "longitude_deg", "semi_major_km", "semi_minor_km", "bearing_deg"),
-                           (latitude, longitude, major, minor, bearing)))
+                           (latitude, longitude, major, minor, bearing), strict=True))
         return self.population.people_in_zone(ellipse) if self.population is not None else None
 
     def evaluate(self, track: Track, subscriber: User, now: int, ellipse: dict | None = None,

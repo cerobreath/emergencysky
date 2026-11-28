@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-import sys
 
 try:
     import camf
@@ -22,6 +22,7 @@ POSITION_UNCERTAINTY_KM = 10.0
 
 
 class WarningText(str):
+    warning: dict | None
     def __new__(cls, text: str, warning: dict | None = None):
         instance = super().__new__(cls, text)
         instance.warning = warning

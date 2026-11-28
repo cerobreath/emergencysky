@@ -25,10 +25,9 @@ class UserbotSource:
                  on_message: Callable[[RawMessage], Awaitable[None]], session_string: str | None = None,
                  resume: dict[str, int] | None = None):
         try:
-            from telethon import TelegramClient, events
+            from telethon import TelegramClient
         except ImportError as e:
             raise SystemExit("Install the live extra: uv pip install -e '.[live]'") from e
-        from telethon import TelegramClient
         from telethon.sessions import StringSession
 
         sess = StringSession(session_string) if session_string else session
@@ -64,9 +63,7 @@ class UserbotSource:
         await self.on_message(raw)
 
     async def start(self) -> None:
-        from telethon import events
-
-        from telethon import utils
+        from telethon import events, utils
 
         await self.client.connect()
         if not await self.client.is_user_authorized():

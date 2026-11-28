@@ -2,7 +2,7 @@ from threatmap.gazetteer import default_gazetteer
 from threatmap.models import MessageKind, ParseResult, PlaceRef, PlaceRole, RawMessage, TargetObs, Valued
 from threatmap.motion import warning_view
 from threatmap.taxonomy import default_taxonomy
-from threatmap.tracker import Track, TrackPoint, Tracker
+from threatmap.tracker import Track, Tracker, TrackPoint
 from threatmap.warning import warning_ellipse
 
 KHALYAVYN = (51.589, 31.293)

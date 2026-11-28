@@ -14,7 +14,7 @@ from threatmap.config import Settings
 from threatmap.delivery import DeliveryQueue, RateLimiter
 from threatmap.learning.harvest import KYIV, day_of
 from threatmap.learning.job import paired_scores, run_daily
-from threatmap.learning.online import OnlineConformal, SCORE_WINDOW, normalized_distance
+from threatmap.learning.online import SCORE_WINDOW, OnlineConformal, normalized_distance
 from threatmap.learning.policy import TierPolicy, policies, promotion_gate, rollback
 from threatmap.learning.promotion import DailyScore
 from threatmap.live import next_learning_run
@@ -150,7 +150,11 @@ def test_failed_learning_does_not_discard_message_or_stop_bot(now, monkeypatch):
     assert store.learning_state("conformal") is None
 
 
-def make_delivery(track, fake_clock, production=TierPolicy(), challenger=TierPolicy("challenger", 0.016)):
+DEFAULT_PRODUCTION_POLICY = TierPolicy()
+DEFAULT_CHALLENGER_POLICY = TierPolicy("challenger", 0.016)
+
+
+def make_delivery(track, fake_clock, production=DEFAULT_PRODUCTION_POLICY, challenger=DEFAULT_CHALLENGER_POLICY):
     store = Store(":memory:")
     users = Users(store, 0)
     users.join(1)

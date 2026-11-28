@@ -1,6 +1,5 @@
 import asyncio
 
-
 from threatmap.alert import alert_text
 from threatmap.bot import RecordingSender, TelegramBot
 
@@ -32,7 +31,7 @@ def test_telegram_repeated_429_honours_retry_after_for_json_and_multipart(fake_c
 
     asyncio.run(run())
     assert len(attempts) == 5
-    assert all(b - a >= 2 for a, b in zip(attempts, attempts[1:]))
+    assert all(b - a >= 2 for a, b in zip(attempts, attempts[1:], strict=False))
 
 
 def test_telegram_revisions_use_silent_media_and_caption_methods(track):

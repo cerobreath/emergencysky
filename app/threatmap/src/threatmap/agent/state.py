@@ -8,8 +8,8 @@ from ..explosions import ALERT_LINK_WINDOW_S, GROUP_WINDOW_S, ExplosionEvent, Ex
 from ..gazetteer import Gazetteer, Place
 from ..geo import dist_to_city_km, haversine_km, kinematics
 from ..models import ExplosionStatus, PlaceRole, RawMessage, TargetStatus, Valued
-from ..taxonomy import Taxonomy
 from ..motion import NEAR_GUARD_KM, track_dist_km
+from ..taxonomy import Taxonomy
 from ..tracker import ACTIVE_WINDOW_S, Track, TrackPoint
 
 THREAT_MEMORY_S = 10 * 60
@@ -30,12 +30,12 @@ class Position:
     def point(self) -> tuple[float, float, str, float | None] | None:
         p, q = self.place, self.place2
         if self.kind == "place" and p and p.latlon:
-            return p.lat, p.lon, p.name, None
+            return *p.latlon, p.name, None
         if self.kind == "between" and p and q and p.latlon and q.latlon:
-            return ((p.lat + q.lat) / 2, (p.lon + q.lon) / 2, f"{p.name}/{q.name}",
+            return ((p.latlon[0] + q.latlon[0]) / 2, (p.latlon[1] + q.latlon[1]) / 2, f"{p.name}/{q.name}",
                     haversine_km(p.latlon, q.latlon) / 2)
         if self.kind == "offset" and p and p.latlon:
-            return p.lat, p.lon, f"{self.direction or ''} {p.name}".strip(), OFFSET_ZONE_KM
+            return *p.latlon, f"{self.direction or ''} {p.name}".strip(), OFFSET_ZONE_KM
         return None
 
 
@@ -173,6 +173,11 @@ class MapState:
             except ValueError:
                 return None
 
+        def track_of(ref) -> Track | None:
+            tid = tid_of(ref)
+            return self.tracks.get(tid) if tid is not None else None
+
+        t: Track | None
         for op in ops:
             kind = op["op"]
             m = msgs.get(op.get("msg", ""))
@@ -197,14 +202,14 @@ class MapState:
                 self._evidence(t, m, op.get("position"), op.get("role", "position"), now)
                 touched[t.id] = t
             elif kind == "observe":
-                t = self.tracks.get(tid_of(op["track"]))
+                t = track_of(op["track"])
                 if t:
                     self._revive(t, m)
                     log("observe", t, m, role=op["role"])
                     self._evidence(t, m, op.get("position"), op["role"], now)
                     touched[t.id] = t
             elif kind == "update":
-                t = self.tracks.get(tid_of(op["track"]))
+                t = track_of(op["track"])
                 if t:
                     self._revive(t, m)
                     if op.get("types"):
@@ -222,16 +227,19 @@ class MapState:
                     if op.get("route") is not None:
                         t.route = list(op["route"])
                     self._touch(t, m)
-                    log("update", t, m, **({"route": [r[2] for r in t.route]} if op.get("route") is not None else {}))
+                    if op.get("route") is not None:
+                        log("update", t, m, route=[r[2] for r in t.route])
+                    else:
+                        log("update", t, m)
                     touched[t.id] = t
             elif kind == "merge":
-                keep, drop = self.tracks.get(tid_of(op["keep"])), self.tracks.get(tid_of(op["drop"]))
+                keep, drop = track_of(op["keep"]), track_of(op["drop"])
                 if keep and drop and keep is not drop:
                     log("merge", keep, m, drop.id)
                     self._merge(keep, drop)
                     touched[keep.id] = keep
             elif kind == "split":
-                t = self.tracks.get(tid_of(op["track"]))
+                t = track_of(op["track"])
                 if t:
                     for i in range(max(1, op["n"]) - 1):
                         nt = Track(id=self._next_track, created_ts=t.created_ts, updated_ts=t.updated_ts,
@@ -249,7 +257,7 @@ class MapState:
                     self._touch(t, m)
                     touched[t.id] = t
             elif kind == "close":
-                t = self.tracks.get(tid_of(op["track"]))
+                t = track_of(op["track"])
                 if t:
                     self._touch(t, m)
                     t.closed = True
@@ -258,7 +266,7 @@ class MapState:
                     log("close", t, m, status=t.status.value)
                     touched[t.id] = t
             elif kind == "lost":
-                t = self.tracks.get(tid_of(op["track"]))
+                t = track_of(op["track"])
                 if t:
                     self._touch(t, m)
                     t.status, t.lost_since = TargetStatus.LOST, (m.ts if m else now)
@@ -338,7 +346,7 @@ class MapState:
                 if prev and idx == len(t.points) - 1:
                     exact = not zone and (t.id, idx - 1) not in self.zone_km
                     v, h = kinematics(prev.latlon, prev.ts, (lat, lon), ts) if exact else (None, None)
-                    if v is not None:
+                    if v is not None and h is not None:
                         t.speed, t.heading = Valued(float(round(v)), "computed"), Valued(float(round(h)), "computed")
                         self.speed_basis[t.id] = (haversine_km(prev.latlon, (lat, lon)), ts - prev.ts)
                     else:

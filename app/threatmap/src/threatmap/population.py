@@ -15,7 +15,7 @@ def inside_rings(latitude: np.ndarray, longitude: np.ndarray, rings: Sequence[Se
         vertices = np.asarray(ring, dtype=float)
         x1, y1 = vertices[:, 0], vertices[:, 1]
         x2, y2 = np.roll(x1, -1), np.roll(y1, -1)
-        for ax, ay, bx, by in zip(x1, y1, x2, y2):
+        for ax, ay, bx, by in zip(x1, y1, x2, y2, strict=True):
             if ay == by:
                 continue
             crosses = (ay > latitude) != (by > latitude)

@@ -8,7 +8,7 @@ from .backtest import KYIV, Score, load_truth, score
 from .store import Store
 
 COOLDOWN_S = 8 * 60
-GRID = {
+GRID: dict[str, list[float]] = {
     "near_km": [3, 5, 8, 10, 15],
     "eta_max": [0, 3, 5, 8],
     "second_far": [True, False],
@@ -60,7 +60,7 @@ def tune(db: str, split: str, top: int = 5) -> str:
     start, end = log[0][0], log[-1][0]
     results = []
     for values in itertools.product(*GRID.values()):
-        p = dict(zip(GRID, values))
+        p = dict(zip(GRID, values, strict=True))
         alerts = simulate(log, p)
         tr = score([a for a in alerts if a < cut], truth, start, cut)
         te = score([a for a in alerts if a >= cut], truth, cut, end)

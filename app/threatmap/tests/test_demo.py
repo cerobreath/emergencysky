@@ -1,11 +1,11 @@
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
-from datetime import datetime, timezone
 
 import pytest
 
-from threatmap.demo import parse_subscriber, replay
 from threatmap import confirmation, demo
+from threatmap.demo import parse_subscriber, replay
 
 SYNTHETIC_RAID = Path(__file__).resolve().parents[1] / "examples" / "synthetic-raid"
 
@@ -31,7 +31,7 @@ def test_synthetic_raid_delivers_only_to_inside_fake_subscriber(fake_clock):
     assert result.confirmations[0]["data"]["area"] == "Чернігів"
     explosion = result.store.q("SELECT * FROM explosions")[0]
     assert explosion["alert_track_id"] is not None
-    assert result.confirmations[0]["data"]["event_utc"] == datetime.fromtimestamp(explosion["ts"], timezone.utc).isoformat()
+    assert result.confirmations[0]["data"]["event_utc"] == datetime.fromtimestamp(explosion["ts"], UTC).isoformat()
     assert sum(len(row["edits"]) for row in result.sender.sent) > 0
     assert fake_clock() >= 240
     assert not result.store.q("SELECT * FROM llm_calls")

@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from pathlib import Path
-
-import os
 
 from ..config import ROOT
 from ..models import RawMessage
@@ -25,7 +24,7 @@ def load_raids(path: Path = REFERENCE_DIR) -> list[dict]:
     return raids
 
 
-async def replay_raid(raid: dict, api_key: str, agent=None) -> dict:
+async def replay_raid(raid: dict, api_key: str | None, agent=None) -> dict:
     from ..bot import RecordingSender
     from ..pipeline import Pipeline
     from . import make_agent
@@ -67,7 +66,7 @@ def _line(name: str, m: dict, prev: dict | None) -> str:
             f"алертов {v('alerts')}, взрывов {v('explosions')}, p95 {v('p95_s')} с, ${m['usd']:.3f}")
 
 
-async def replay_and_compare(store: Store, api_key: str, fingerprint: str, raids: list[dict] | None = None) -> str:
+async def replay_and_compare(store: Store, api_key: str | None, fingerprint: str, raids: list[dict] | None = None) -> str:
     lines = []
     for raid in raids if raids is not None else load_raids():
         m = await replay_raid(raid, api_key)

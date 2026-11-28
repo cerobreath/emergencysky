@@ -13,8 +13,8 @@ from .config import NEAR_RING_KM
 from .explosions import ExplosionTracker
 from .filter import JunkFilter
 from .geo import dist_to_city_km
-from .llm.base import LLMParser, NoLLM, ParseContext
 from .learning.online import OnlineConformal
+from .llm.base import LLMParser, NoLLM, ParseContext
 from .models import MessageKind, RawMessage
 from .motion import track_dist_km
 from .parse_rules import RuleParser
@@ -58,9 +58,9 @@ class Pipeline:
         self.send_alerts = send_alerts
         self.window: deque[RawMessage] = deque()
         self.by_key: dict[str, RawMessage] = {}
-        self.alert_msgs: dict[int, int] = {}
+        self.alert_msgs: dict[int, int | None] = {}
         self.last_alert: tuple[int, int] | None = None
-        self.explosion_msgs: dict[int, int] = {}
+        self.explosion_msgs: dict[int, int | None] = {}
         self.map_dirty = False
         self._pale_ids: set[int] = set()
         self.llm_enabled = not isinstance(self.llm, NoLLM)
@@ -224,12 +224,14 @@ class Pipeline:
         a = self._admit(m)
         if a is not None and self._agent_admit(m, a[0], a[1]):
             pr, f, edit_of = a
+            assert self.queue is not None
             queued = self.queue.put(m, f.reason, edit_of, _city_first(pr))
             self.wake.set()
         self.store.commit()
         return queued
 
     def recover_queue(self) -> int:
+        assert self.queue is not None
         items = self.queue.recover()
         for i in items:
             self._remember(i.m)
@@ -248,7 +250,7 @@ class Pipeline:
                 self.wake.clear()
                 try:
                     await asyncio.wait_for(self.wake.wait(), r)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
                 continue
             streak = streak + 1 if r == "retry" else 0
@@ -261,6 +263,7 @@ class Pipeline:
             st.near_or_threat(t, now) or (track_dist_km(t) or 1e9) <= TICK_NEAR_KM for t in st.active(now))
 
     async def drain_step(self) -> str | float | None:
+        assert self.queue is not None
         tier = self.budget_tier()
         if tier >= 2:
             w = self.queue.waiting()

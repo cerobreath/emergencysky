@@ -1,12 +1,12 @@
 import ast
+import random
+import tokenize
 from bisect import bisect_left
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO
 from math import cos, hypot, pi, radians, sin, sqrt
 from pathlib import Path
-import random
-import tokenize
 
 import pytest
 
@@ -39,19 +39,16 @@ from app.camf.tables import (
     HAZARD_CENTRE_OFFSETS_DEG,
     HAZARD_DETAIL_LAYOUTS,
     HAZARD_NAMES,
-    INSTRUCTIONS_A,
     INSTRUCTIONS_B,
     INSTRUCTIONS_C,
     LATITUDE_STEP_DEG,
     LONGITUDE_STEP_DEG,
-    MAX_AXIS_KM,
     MIN_AXIS_KM,
     PROVIDER_NAMES,
     REFINED_AXIS_LENGTHS_KM,
     SHELTER_INSTRUCTION,
     SIMULATION_PROVIDER_PLACEHOLDER,
 )
-
 
 REFERENCE = datetime(2026, 11, 28, 12, tzinfo=UTC)
 MONDAY = datetime(2026, 11, 23, tzinfo=UTC)

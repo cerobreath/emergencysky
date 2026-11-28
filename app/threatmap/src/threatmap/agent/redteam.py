@@ -22,7 +22,7 @@ def load(path: Path = REDTEAM_DIR) -> list[dict]:
     return out
 
 
-async def run_scenario(sc: dict, api_key: str, agent=None) -> list[tuple[str, bool, str]]:
+async def run_scenario(sc: dict, api_key: str | None, agent=None) -> list[tuple[str, bool, str]]:
     from ..bot import RecordingSender
     from ..pipeline import Pipeline
     from . import make_agent
@@ -35,7 +35,7 @@ async def run_scenario(sc: dict, api_key: str, agent=None) -> list[tuple[str, bo
             await pipe.process(m)
     finally:
         await agent.close()
-    st, end = agent.state, sc["messages"][-1].ts
+    st = agent.state
     keep = {st.resolve(i) for k in sc["keep"] for i in st.msg_to_tracks.get(k, [])}
     kept = [i for i in keep if i in st.tracks and not st.tracks[i].closed]
     threat = [f"T{t.id}" for t in st.tracks.values() if t.city_threat_sources] + \
@@ -53,7 +53,7 @@ async def run_scenario(sc: dict, api_key: str, agent=None) -> list[tuple[str, bo
     ]
 
 
-async def run_all(api_key: str) -> str:
+async def run_all(api_key: str | None) -> str:
     lines, failed = [], 0
     for sc in load():
         lines.append(f"{sc['name']}: {sc['about']}")

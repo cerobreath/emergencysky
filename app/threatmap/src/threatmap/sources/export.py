@@ -58,6 +58,7 @@ def read_jsonl(path: str | Path, source: str) -> Iterator[RawMessage]:
             if not text:
                 continue
             ts = _iso_ts(m["date"])
+            assert ts is not None
             edited = _iso_ts(m.get("edit_date"))
             yield RawMessage(
                 source=source,

@@ -90,7 +90,7 @@ def dawid_skene(labels, source_weights=None, confusion_prior=((2.0, 1.0), (1.0, 
         normalizer = np.logaddexp.reduce(log_joint, axis=1)
         return np.exp(log_joint - normalizer[:, None]), float(normalizer.sum())
 
-    for iteration in range(1, max_iterations + 1):
+    for _iteration in range(1, max_iterations + 1):
         updated, _ = expectation()
         delta = float(np.max(np.abs(updated - posterior)))
         posterior = updated
@@ -110,7 +110,7 @@ def dawid_skene(labels, source_weights=None, confusion_prior=((2.0, 1.0), (1.0, 
         "confusion": confusion,
         "prevalence": float(prevalence[1]),
         "weights": weights,
-        "iterations": iteration,
+        "iterations": _iteration,
         "converged": converged,
         "log_likelihood": log_likelihood,
         "update": "Dirichlet posterior mean with fractional EM counts",

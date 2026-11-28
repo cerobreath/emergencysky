@@ -150,7 +150,7 @@ class RuleParser:
         kyiv_seg = bool(_KYIV.search(seg)) and not re.search(r"Черніг", seg)
         out: list[PlaceRef] = []
         prev_end = None
-        for i, (s, e, raw, parts) in enumerate(found):
+        for s, e, _raw, parts in found:
             prefix = seg[:s]
             role = _context_role(prefix)
             if out and prev_end is not None and _LIST_JOIN.match(seg[prev_end:s]):
@@ -160,8 +160,8 @@ class RuleParser:
             prev_end = e
             if _ADDRESSEE_AFTER.search(seg[e:e + 40]) and role in (PlaceRole.AT,):
                 role = PlaceRole.ADDRESSEE
-            for part in parts:
-                ref = self._ref(part, role)
+            for place_part in parts:
+                ref = self._ref(place_part, role)
                 if kyiv_seg and ref.kind and "Чернігів" in (ref.kind + " " + (ref.name or "")) and ref.name != CITY_NAME:
                     continue
                 if ref.name == CITY_NAME and ref.role == PlaceRole.AT:
@@ -219,7 +219,7 @@ class RuleParser:
         return TargetStatus.MOVING
 
     @staticmethod
-    def _speed(seg: str) -> Valued:
+    def _speed(seg: str) -> Valued[float | str]:
         m = _SPEED.search(seg)
         if not m:
             return Valued()
@@ -229,7 +229,7 @@ class RuleParser:
         return Valued(float(v), "stated")
 
     @staticmethod
-    def _altitude(seg: str) -> Valued:
+    def _altitude(seg: str) -> Valued[float | str]:
         m = _ALT_NUM.search(seg)
         if m:
             v = float(m.group(1).replace(",", "."))
@@ -286,9 +286,9 @@ class RuleParser:
             res.explosion = ExplosionStatus.HIT
 
         msg_types = self._types(text)
-        lines = [l for l in text.split("\n") if l.strip()]
-        starters = sum(1 for l in lines if self._types(l) or re.match(r"\s*(\+|\d+\s|ще\b|новий|інший|другий)", l, re.I))
-        body = text if starters >= 2 else " ".join(l.strip() for l in lines)
+        lines = [line for line in text.split("\n") if line.strip()]
+        starters = sum(1 for line in lines if self._types(line) or re.match(r"\s*(\+|\d+\s|ще\b|новий|інший|другий)", line, re.I))
+        body = text if starters >= 2 else " ".join(line.strip() for line in lines)
         for seg in (s.strip() for s in _PIECE_SPLIT.split(body)):
             if not seg:
                 continue
@@ -315,8 +315,8 @@ class RuleParser:
             res.targets.append(t)
         res.targets = _merge_fragments(res.targets)
 
-        places = [self.gaz.resolve(p.name or p.raw)[0] for t in res.targets for p in t.places]
-        if places and all(place and place.outside_monitoring_area for place in places):
+        resolved_places = [self.gaz.resolve(p.name or p.raw)[0] for t in res.targets for p in t.places]
+        if resolved_places and all(place and place.outside_monitoring_area for place in resolved_places):
             return ParseResult(msg=msg, kind=MessageKind.CHATTER, drop_reason="outside_monitoring_area")
 
         if _OBLAST_CLEAR.search(text) and not any(t.places for t in res.targets):

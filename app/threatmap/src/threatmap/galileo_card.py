@@ -74,7 +74,9 @@ def local_time(moment: datetime | None) -> str:
     if moment is None:
         return "невідомо"
     local = moment.astimezone(KYIV)
-    offset = int(local.utcoffset().total_seconds() // 3600)
+    utc_offset = local.utcoffset()
+    assert utc_offset is not None
+    offset = int(utc_offset.total_seconds() // 3600)
     return f"{WEEKDAYS_UK[local.weekday()]} {local:%H:%M} (Київ, UTC{offset:+d})"
 
 
@@ -83,7 +85,7 @@ def _places() -> tuple[tuple[str, float, float, bool], ...]:
     try:
         from .gazetteer import default_gazetteer
         places = [(p.name, p.lat, p.lon, p.rank <= 1) for p in default_gazetteer().by_pid.values()
-                  if p.latlon and p.in_oblast and (p.rank <= 1 or p.mentions >= 150)]
+                  if p.lat is not None and p.lon is not None and p.in_oblast and (p.rank <= 1 or p.mentions >= 150)]
     except (OSError, ValueError, KeyError):
         places = []
     return tuple(places) or (("Чернігів", *CITY_LATLON, True),)
@@ -304,13 +306,13 @@ def render_card(alert: camf.CamfAlert, bits: str) -> bytes:
     map_top = 330
     _draw_sketch(image, draw, (MARGIN, map_top, W - MARGIN, map_top + 760), alert)
 
-    y = map_top + 760 + 34
+    y: float = map_top + 760 + 34
     _text(draw, (W / 2, y), "усе повідомлення — 122 біти", 18, fill=INK, bold=True, anchor="mt")
     y = _draw_bit_strip(draw, y + 34, bits)
     footer = y + 18
     _text(draw, (W / 2, footer), f"формат EWSS CAMF 1.2 · {SIMULATION_LABEL}", 13, fill=MUTED, anchor="mt")
     height = int(footer + 40)
-    image = image.crop((0, 0, W * S, height * S)).resize((W, height), Image.LANCZOS).convert("RGB")
+    image = image.crop((0, 0, W * S, height * S)).resize((W, height), Image.Resampling.LANCZOS).convert("RGB")
     out = io.BytesIO()
     image.save(out, "PNG", optimize=True)
     return out.getvalue()

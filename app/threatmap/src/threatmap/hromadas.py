@@ -9,7 +9,7 @@ from .config import DATA_DIR
 
 def ring_contains(ring, latitude: float, longitude: float) -> bool:
     inside = False
-    for first, second in zip(ring, [*ring[1:], ring[0]]):
+    for first, second in zip(ring, [*ring[1:], ring[0]], strict=True):
         x1, y1 = first[:2]
         x2, y2 = second[:2]
         if (y1 > latitude) != (y2 > latitude) and longitude < (x2 - x1) * (latitude - y1) / (y2 - y1) + x1:

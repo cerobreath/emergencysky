@@ -5,9 +5,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .models import ExplosionStatus, ParseResult, PlaceRole, TargetStatus
 from .config import is_city_chat
 from .geo import dist_to_city_km
+from .models import ExplosionStatus, ParseResult, PlaceRole, TargetStatus
 
 GROUP_WINDOW_S = 5 * 60
 EVIDENCE_WINDOW_S = 60 * 60
@@ -50,7 +50,7 @@ def is_city_related(pr: ParseResult) -> bool:
         return not _ELSEWHERE.search(text)
     for t in pr.targets:
         for p in t.places:
-            if p.located and p.role in (PlaceRole.AT, PlaceRole.VIA) and dist_to_city_km((p.lat, p.lon)) <= 15:
+            if p.lat is not None and p.lon is not None and p.role in (PlaceRole.AT, PlaceRole.VIA) and dist_to_city_km((p.lat, p.lon)) <= 15:
                 return True
     return bool(_CITY_TEXT.search(text)) and not _ELSEWHERE.search(text)
 

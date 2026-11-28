@@ -2,7 +2,7 @@ import asyncio
 import json
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -40,7 +40,7 @@ def test_card_has_no_coordinates_and_fuses_confidence(tmp_path, monkeypatch):
     hotspot = {"properties": {"time": "2030-01-16T19:12:00+00:00", "frp_mw": 12.0, "frp_uncertainty_mw": 2.0, "is_day": False}}
     monkeypatch.setattr(confirmation, "run_tool", fake_runner(tmp_path, [zone], [hotspot]))
     monkeypatch.setattr(confirmation, "WORK_DIR", tmp_path)
-    result = confirmation.confirm(51.5100, 31.2900, datetime(2030, 1, 16, 10, 42, tzinfo=timezone.utc), "Чернігів")
+    result = confirmation.confirm(51.5100, 31.2900, datetime(2030, 1, 16, 10, 42, tzinfo=UTC), "Чернігів")
     card = result.card()
     assert "51.52" not in card and "31.27" not in card
     assert "на перевірці" in card
@@ -53,9 +53,9 @@ def test_small_zone_is_down_weighted(tmp_path, monkeypatch):
     small = {"properties": {"tracks_agree": 4, "tracks_total": 4, "max_abs_z": 8.0, "area_m2": 600, "mean_db": 7.0}}
     big = {"properties": {"tracks_agree": 4, "tracks_total": 4, "max_abs_z": 8.0, "area_m2": 9000, "mean_db": 7.0}}
     monkeypatch.setattr(confirmation, "run_tool", fake_runner(tmp_path, [small], []))
-    low = confirmation.confirm(51.5, 31.3, datetime(2030, 1, 16, tzinfo=timezone.utc), "a", ("s1",)).confidence
+    low = confirmation.confirm(51.5, 31.3, datetime(2030, 1, 16, tzinfo=UTC), "a", ("s1",)).confidence
     monkeypatch.setattr(confirmation, "run_tool", fake_runner(tmp_path, [big], []))
-    high = confirmation.confirm(51.5, 31.3, datetime(2030, 1, 16, tzinfo=timezone.utc), "b", ("s1",)).confidence
+    high = confirmation.confirm(51.5, 31.3, datetime(2030, 1, 16, tzinfo=UTC), "b", ("s1",)).confidence
     assert low < high
 
 
@@ -111,7 +111,7 @@ def test_slow_confirmation_does_not_block_pipeline_and_uses_gazetteer_area(deliv
     asyncio.run(run())
     assert len(calls) == 1
     area, _ = default_gazetteer().resolve("Чернігів")
-    assert calls[0][:4] == (*area.latlon, datetime.fromtimestamp(now, timezone.utc), area.name)
+    assert calls[0][:4] == (*area.latlon, datetime.fromtimestamp(now, UTC), area.name)
     assert calls[0][4] != main_thread
     assert {item["chat"] for item in delivery.sender.sent} == {1}
 
@@ -140,7 +140,7 @@ def test_confirmation_is_queued_silent_and_replies_to_warning(delivery, now):
     assert "51.4941" not in card["text"] and "31.29433" not in card["text"]
     events = delivery.store.q("SELECT event FROM confirmation_events")
     assert len(events) == 1
-    assert json.loads(events[0]["event"])["data"]["event_utc"] == datetime.fromtimestamp(now, timezone.utc).isoformat()
+    assert json.loads(events[0]["event"])["data"]["event_utc"] == datetime.fromtimestamp(now, UTC).isoformat()
 
 
 @pytest.mark.parametrize("age,expected", [(0, True), (1800, True), (1801, False), (-1, False)])
@@ -269,7 +269,7 @@ def test_v8_migration_preserves_deliveries_and_persists_confirmation(tmp_path, n
     assert store.delivery(1, 7)["warned_ts"] == now
     assert store.delivery(1, 7)["message_id"] == 55
     assert path.with_name(path.name + f".pre-v{SCHEMA_VERSION}.bak").exists()
-    event = confirmation.Confirmation(datetime.fromtimestamp(now, timezone.utc).isoformat(), "Чернігів").event()
+    event = confirmation.Confirmation(datetime.fromtimestamp(now, UTC).isoformat(), "Чернігів").event()
     store.save_confirmation(event)
     store.db.close()
     reopened = Store(path)
@@ -292,7 +292,7 @@ def test_guarded_runner_respects_daily_caps(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIRMATION_MAX_REAL_PER_DAY", "5")
     monkeypatch.setenv("CONFIRMATION_MAX_PU_PER_DAY", "300")
     for minute in range(4):
-        confirmation.guarded_confirm(51.5, 31.3 + minute, datetime(2030, 1, 16, 10, minute, tzinfo=timezone.utc), "a")
+        confirmation.guarded_confirm(51.5, 31.3 + minute, datetime(2030, 1, 16, 10, minute, tzinfo=UTC), "a")
     assert len(calls) == 2
 
 
@@ -301,5 +301,5 @@ def test_guarded_runner_default_is_sentinel3_only(tmp_path, monkeypatch):
     monkeypatch.setattr(confirmation, "WORK_DIR", tmp_path)
     monkeypatch.delenv("CONFIRMATION_S1", raising=False)
     monkeypatch.setattr(confirmation, "confirm", lambda lat, lon, ev, area, sensors: seen.append(sensors) or confirmation.Confirmation("t", area))
-    confirmation.guarded_confirm(51.5, 31.3, datetime(2030, 1, 16, tzinfo=timezone.utc), "a")
+    confirmation.guarded_confirm(51.5, 31.3, datetime(2030, 1, 16, tzinfo=UTC), "a")
     assert seen == [("s3",)]

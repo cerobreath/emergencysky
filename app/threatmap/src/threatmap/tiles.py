@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 import logging
 import math
-from pathlib import Path
 
 import httpx
 from PIL import Image
@@ -72,4 +71,4 @@ def basemap(center_lon: float, center_lat: float, zoom: float, w: int, h: int,
             client.close()
     left, top = x0 - tx0 * T, y0 - ty0 * T
     crop = canvas.crop((int(left), int(top), int(left + sw), int(top + sh)))
-    return crop.resize((w, h), Image.LANCZOS)
+    return crop.resize((w, h), Image.Resampling.LANCZOS)

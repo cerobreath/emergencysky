@@ -40,7 +40,7 @@ def test_queue_global_and_chat_limits_and_no_blocking_behind_busy_chat():
         queue.put((chat, number), chat, number, 0, operation)
     asyncio.run(queue.drain())
     times = [when for _, when in sent]
-    assert all(b - a >= 1 / 25 - 1e-9 for a, b in zip(times, times[1:]))
+    assert all(b - a >= 1 / 25 - 1e-9 for a, b in zip(times, times[1:], strict=False))
     chat_times = [when for chat, when in sent if chat == 1]
     assert chat_times[1] - chat_times[0] >= 1 - 1e-9
     assert sent[1][0] != 1

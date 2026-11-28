@@ -6,15 +6,15 @@ import math
 import os
 import re
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import h3
 import numpy as np
 
-from ..confirmation import WORK_DIR
 from ..config import CITY_LATLON, CITY_NAME, ROOT, SourceKind, sources_of_kind
+from ..confirmation import WORK_DIR
 from ..geo import haversine_km
 from .labels import ABSTAIN, LabelVote, dawid_skene, source_dependence
 from .online import fingerprint
@@ -35,7 +35,7 @@ OUTCOME_MIN_CONFIDENCE = 0.3
 
 def timestamp(value):
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return int((parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp())
+    return int((parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).timestamp())
 
 
 def day_of(ts):
@@ -160,5 +160,5 @@ def fit_reliability(votes):
             "labelled_items": int((matrix[:, index] != ABSTAIN).sum()),
         } for index, source in enumerate(sources)},
         "posteriors": [{"day": item[0], "place": item[1], "probability": float(probability)}
-                       for item, probability in zip(items, fitted["posterior"])],
+                       for item, probability in zip(items, fitted["posterior"], strict=True)],
     }

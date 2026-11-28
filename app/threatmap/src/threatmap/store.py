@@ -4,7 +4,7 @@ import json
 import logging
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -216,7 +216,7 @@ class Store:
         event = {
             "specversion": "1.0", "id": str(uuid4()), "source": "threatmap",
             "type": f"ua.chernihiv.model.{kind}.v1", "subject": subject,
-            "time": datetime.fromtimestamp(ts, timezone.utc).isoformat(),
+            "time": datetime.fromtimestamp(ts, UTC).isoformat(),
             "datacontenttype": "application/json", "data": data,
         }
         payload = json.dumps(event, ensure_ascii=False, allow_nan=False)

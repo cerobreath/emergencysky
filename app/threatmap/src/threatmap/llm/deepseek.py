@@ -84,7 +84,7 @@ class DeepSeekParser(LLMParser):
     name = "deepseek"
     prompt_version = PROMPT_VERSION
 
-    def __init__(self, api_key: str, model: str = MODEL, timeout_s: float = 8.0,
+    def __init__(self, api_key: str | None, model: str = MODEL, timeout_s: float = 8.0,
                  gaz: Gazetteer | None = None, tax: Taxonomy | None = None):
         self.api_key = api_key
         self.model = model
@@ -140,7 +140,7 @@ class DeepSeekParser(LLMParser):
                 if content:
                     data = json.loads(content)
                     break
-            except (httpx.HTTPError, json.JSONDecodeError, KeyError, asyncio.TimeoutError) as e:
+            except (TimeoutError, httpx.HTTPError, json.JSONDecodeError, KeyError) as e:
                 log.warning("deepseek attempt %d failed: %s", attempt + 1, e)
             usage.retries += attempt == 0 and 1 or 0
         usage.latency_ms = int((time.monotonic() - t0) * 1000)
@@ -150,8 +150,11 @@ class DeepSeekParser(LLMParser):
         return self._to_result(msg, data), usage
 
     def _to_result(self, msg: RawMessage, d: dict) -> ParseResult:
-        res = ParseResult(msg=msg, kind=_KIND.get(d.get("kind"), MessageKind.CHATTER), parser=f"llm:{self.model}")
-        res.explosion = _EXPL.get(d.get("explosion"))
+        kind = d.get("kind")
+        explosion = d.get("explosion")
+        res = ParseResult(msg=msg, kind=_KIND.get(kind, MessageKind.CHATTER) if kind is not None else MessageKind.CHATTER,
+                          parser=f"llm:{self.model}")
+        res.explosion = _EXPL.get(explosion) if explosion is not None else None
         w = d.get("explosion_where")
         res.explosion_where = w if w in ("city", "oblast", "elsewhere") else None
         res.city_all_clear = bool(d.get("city_all_clear"))

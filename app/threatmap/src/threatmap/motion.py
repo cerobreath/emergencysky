@@ -23,7 +23,7 @@ GUARD_PALE_S = 10 * 60
 
 def dest_latlon(t: Track, gaz) -> tuple[float, float] | None:
     for name in t.stated_to:
-        parts = name
+        parts: str | list[str] = name
         if isinstance(name, str) and name.strip().startswith("["):
             try:
                 parts = json.loads(name)
@@ -63,7 +63,7 @@ def warning_view(t: Track, tax, gaz) -> Track:
     b = _stated(t, gaz)
     dest = dest_latlon(t, gaz)
     v = speed_for(t, tax)
-    if b is None or v is None or haversine_km(t.last.latlon, dest) > EST_DEST_MAX_KM:
+    if b is None or v is None or dest is None or haversine_km(t.last.latlon, dest) > EST_DEST_MAX_KM:
         return t
     view = copy.copy(t)
     view.heading = Valued(float(round(b)), "stated")
@@ -73,7 +73,7 @@ def warning_view(t: Track, tax, gaz) -> Track:
 
 
 def course(t: Track, gaz) -> tuple[float | None, str]:
-    if t.heading.known:
+    if t.heading.value is not None:
         return float(t.heading.value), "computed"
     if not t.last:
         return None, "none"
@@ -141,7 +141,7 @@ def estimate(t: Track, now: int, tax, gaz) -> Estimate | None:
         return None
     rot, how = course(t, gaz)
     dest = dest_latlon(t, gaz)
-    if how == "stated" and haversine_km(t.last.latlon, dest) > EST_DEST_MAX_KM:
+    if how == "stated" and dest is not None and haversine_km(t.last.latlon, dest) > EST_DEST_MAX_KM:
         rot = _leg(t)
         how = "track" if rot is not None else "none"
     guard = guarded(t)
@@ -155,7 +155,7 @@ def estimate(t: Track, now: int, tax, gaz) -> Estimate | None:
     if not v:
         return None
     km = min(v * age / 3600, EST_MAX_KM)
-    if how == "stated":
+    if how == "stated" and dest is not None:
         km = min(km, haversine_km(t.last.latlon, dest))
     held = False
     if guard and how != "stated":
@@ -187,7 +187,7 @@ def pawn_spots(t: Track, now: int, tax, gaz, est: Estimate | None = None) -> lis
     head = est.latlon if est else t.last.latlon
     n = max(1, min(t.count or 1, PAWNS_MAX))
     rot, how = (est.deg, est.how) if est else course(t, gaz)
-    if how in ("computed", "stated", "track"):
+    if rot is not None and how in ("computed", "stated", "track"):
         return [move(head, (rot + 180) % 360, PAWN_STEP_KM * i) for i in range(n)]
     if n == 1:
         return [head]
@@ -210,7 +210,7 @@ def route_dist_km(route: list, p: tuple[float, float]) -> float | None:
         return None
     if len(pts) == 1:
         return haversine_km(p, pts[0])
-    return min(_seg_dist_km(p, a, b) for a, b in zip(pts, pts[1:]))
+    return min(_seg_dist_km(p, a, b) for a, b in zip(pts, pts[1:], strict=False))
 
 
 def track_dist_km(t: Track, p: tuple[float, float] | None = None) -> float | None:

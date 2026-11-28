@@ -13,11 +13,11 @@ from .bot import TelegramBot
 from .confirmation import ConfirmationJobs
 from .delivery import DeliveryQueue
 from .feed import eta_scale, zone
-from .models import TargetStatus
+from .gazetteer import default_gazetteer
 from .learning.online import record_shadow
 from .learning.policy import policies
-from .gazetteer import default_gazetteer
 from .maprender import render
+from .models import TargetStatus
 from .motion import warning_view
 from .risk import PRIOR_ORDER, RiskModel, in_quiet_hours
 from .taxonomy import default_taxonomy
@@ -25,7 +25,7 @@ from .warning import ellipse_polygon
 
 
 def warning_map(track, subscriber, ellipse, now: int, online_tiles: bool = True) -> bytes:
-    zone = [tuple(point) for point in ellipse_polygon(ellipse, 96)]
+    zone = [(latitude, longitude) for latitude, longitude in ellipse_polygon(ellipse, 96)]
     return render([track], now, {track.id}, recipient=(subscriber.latitude, subscriber.longitude), zone=zone,
                   online_tiles=online_tiles)
 

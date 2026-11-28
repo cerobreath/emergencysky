@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from threatmap.alert import AlertEngine, AlertPolicy, SOURCE_LINE, alert_text, end_text, main
+from threatmap.alert import SOURCE_LINE, AlertEngine, AlertPolicy, alert_text, end_text, main
 from threatmap.bot import RecordingSender
 from threatmap.config import CITY_LATLON
 from threatmap.models import RawMessage, TargetStatus, Valued

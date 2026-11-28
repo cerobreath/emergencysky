@@ -3,14 +3,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, time as day_time, timedelta
+from datetime import datetime, timedelta
+from datetime import time as day_time
+from typing import TypedDict
 
 from .analytics import budget_exceeded, budget_share, budget_tier, cost_report, day_window, stats_report
-from .bot import ADMIN_CMDS, MAP_VIEWS, Broadcast, Photo, Sender, TelegramBot, map_keyboard, menu_keyboard
+from .bot import ADMIN_CMDS, MAP_VIEWS, Broadcast, CommandHandler, Photo, Sender, TelegramBot, map_keyboard, menu_keyboard
 from .config import Settings
-from .llm.base import make_llm
 from .learning.harvest import KYIV
 from .learning.job import run_daily
+from .llm.base import make_llm
 from .pipeline import Pipeline
 from .sources.userbot import UserbotSource
 from .store import Store
@@ -127,7 +129,8 @@ FRAME_TTL_S = 10
 
 class Frames:
     def __init__(self, pipe: Pipeline):
-        self.pipe, self.cache = pipe, {}
+        self.pipe = pipe
+        self.cache: dict[str, tuple[int, Photo, str]] = {}
 
     def get(self, view: str, now: int) -> tuple[Photo, str]:
         hit = self.cache.get(view)
@@ -247,6 +250,11 @@ async def _menu_sync(bot: TelegramBot, users: Users, menus: dict[bool, list]) ->
             log.exception("menu sync failed")
 
 
+class BudgetCache(TypedDict):
+    tier: int
+    at: float
+
+
 async def run_live(s: Settings) -> int:
     missing = [k for k, v in {"TG_API_ID": s.tg_api_id, "TG_API_HASH": s.tg_api_hash, "BOT_TOKEN": s.bot_token,
                               "BOT_CHAT_ID": s.bot_chat_id,
@@ -254,6 +262,8 @@ async def run_live(s: Settings) -> int:
     if missing or not s.sources:
         log.error("missing settings: %s%s (see .env.example)", ", ".join(missing), " SOURCES" if not s.sources else "")
         return 2
+    assert s.bot_token is not None and s.bot_chat_id is not None
+    assert s.tg_api_id is not None and s.tg_api_hash is not None
     bot = TelegramBot(s.bot_token, s.bot_chat_id)
     out = Broadcast(bot)
 
@@ -262,6 +272,7 @@ async def run_live(s: Settings) -> int:
         from .agent.persist import restore
 
         astore = Store(s.agent_db_path)
+        assert s.deepseek_api_key is not None
         agent = make_agent(astore, s.deepseek_api_key)
         log.info("%s: state %s", what, "restored" if restore(astore, agent.state) else "new")
         p = Pipeline(astore, sender, live=True, send_alerts=send_alerts, agent=agent)
@@ -271,7 +282,7 @@ async def run_live(s: Settings) -> int:
         return p
 
     def tier_of(store: Store):
-        cache = {"tier": 0, "at": 0.0}
+        cache: BudgetCache = {"tier": 0, "at": 0.0}
 
         def tier() -> int:
             if time.time() - cache["at"] > 60:
@@ -332,18 +343,20 @@ async def run_live(s: Settings) -> int:
                         resume=resume)
     users = Users(store, s.bot_chat_id)
     out.users, bot.on_forbidden = users, users.deactivate
-    from .targeting import TargetedDelivery
-
     from .feed import ZoneFeed, serve
+    from .targeting import TargetedDelivery
 
     feed = ZoneFeed() if s.feed_port is not None else None
     if feed is not None:
+        assert s.feed_port is not None
         serve(feed, s.feed_host, s.feed_port)
     pipe.delivery = TargetedDelivery(users, bot, now=time.time, feed=feed)
     notes = Broadcast(bot, users, admins=True)
     frames = Frames(pipe)
-    if users.get(s.bot_chat_id).menu is None and store.get_kv("menu_keyboard") == MENU_KEYBOARD_VERSION:
-        users.update(s.bot_chat_id, menu=menu_tag(users.get(s.bot_chat_id)))
+    admin = users.get(s.bot_chat_id)
+    assert admin is not None
+    if admin.menu is None and store.get_kv("menu_keyboard") == MENU_KEYBOARD_VERSION:
+        users.update(s.bot_chat_id, menu=menu_tag(admin))
 
     async def start(_: str, u: User) -> None:
         await send_menu(bot, users, menus, u, "Карта загроз Чернігівської області. Жива карта прийде сама, коли "
@@ -352,7 +365,7 @@ async def run_live(s: Settings) -> int:
             await show_map(pipe, bot, users, frames, u, "auto")
 
     menus: dict[bool, list] = {}
-    handlers = {
+    handlers: dict[str, CommandHandler] = {
         "/start": start,
         "/stats": lambda _, u: stats_report(store, day_window()),
         "/cost": lambda _, u: cost_report(store, day_window()),
@@ -368,6 +381,7 @@ async def run_live(s: Settings) -> int:
     if not s.agent_enabled:
         tasks.append(worker())
     if agent_pipe is not None:
+        assert s.deepseek_api_key is not None
         from .agent.why import why_report
 
         handlers["/why"] = lambda arg, u: why_report(agent_pipe.store, agent_pipe.agent.state, arg)
@@ -382,7 +396,8 @@ async def run_live(s: Settings) -> int:
     async def fallback(u: User) -> None:
         await send_menu(bot, users, menus, u, "Меню — кнопки внизу 👇")
 
-    on_button = lambda data, msg_id, u: map_button(bot, users, frames, data, msg_id, u)
+    async def on_button(data: str, msg_id: int, u: User) -> None:
+        await map_button(bot, users, frames, data, msg_id, u)
     tasks += [bot.poll_commands(handlers, users, on_button=on_button, fallback=fallback),
               _menu_sync(bot, users, menus)]
     await bot.set_commands(menus[False])

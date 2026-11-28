@@ -1,0 +1,10 @@
+line-length = 140
+target-version = "py312"
+extend-exclude = ["app/android"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[lint.isort]
+known-first-party = ["threatmap", "camf", "app"]

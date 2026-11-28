@@ -38,7 +38,9 @@ def eta_scale(policy) -> dict[str, float]:
 
 
 def zone(track: Track, ellipse: dict, tax: Taxonomy) -> dict:
-    latitude, longitude = track.last.latlon
+    last = track.last
+    assert last is not None
+    latitude, longitude = last.latlon
     return {
         "warning_id": f"warning:{track.id}",
         "track_id": track.id,

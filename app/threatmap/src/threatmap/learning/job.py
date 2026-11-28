@@ -4,7 +4,8 @@ import json
 import math
 import time
 from collections import Counter, defaultdict
-from datetime import date, datetime, time as day_time, timedelta
+from datetime import date, datetime, timedelta
+from datetime import time as day_time
 
 import numpy as np
 
@@ -52,8 +53,8 @@ def update_prior(previous, items, historical, first_day, last_day):
             alarms.append(current.isoformat())
         current += timedelta(days=1)
     return {
-        "names": names, "alpha0": dict(zip(names, floor)), "alpha": dict(zip(names, map(float, prior.alpha))),
-        "probabilities": dict(zip(names, map(float, prior.probabilities))), "last_day": last_day,
+        "names": names, "alpha0": dict(zip(names, floor, strict=True)), "alpha": dict(zip(names, map(float, prior.alpha), strict=True)),
+        "probabilities": dict(zip(names, map(float, prior.probabilities), strict=True)), "last_day": last_day,
         "half_life_days": 180, "decay": prior.decay, "active_alarm": active,
         "alarm_days": alarms, "observed_days": observed_days,
         "bocpd": {"run_probabilities": detector.run_probabilities.tolist(),

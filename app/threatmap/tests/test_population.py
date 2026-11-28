@@ -24,7 +24,7 @@ def test_population_grid_matches_shared_spherical_ellipse_geometry(track):
     model = default_risk_model()
     ellipse = model.ellipse(track)
     grid = model.population
-    reference = sum(people for lat, lon, people in zip(grid.latitude, grid.longitude, grid.population)
+    reference = sum(people for lat, lon, people in zip(grid.latitude, grid.longitude, grid.population, strict=True)
                     if ellipse_contains(ellipse, lat, lon))
     assert model.people_in_zone(ellipse) == round(reference)
 
