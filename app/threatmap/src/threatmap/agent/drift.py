@@ -5,12 +5,14 @@ import logging
 import time
 from pathlib import Path
 
-from ..config import DATA_DIR
+import os
+
+from ..config import ROOT
 from ..models import RawMessage
 from ..store import Store
 
 log = logging.getLogger(__name__)
-REFERENCE_DIR = DATA_DIR / "reference"
+REFERENCE_DIR = Path(os.environ.get("REFERENCE_DIR", ROOT / "var" / "reference"))
 
 
 def load_raids(path: Path = REFERENCE_DIR) -> list[dict]:

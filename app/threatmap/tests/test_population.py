@@ -30,7 +30,7 @@ def test_population_grid_matches_shared_spherical_ellipse_geometry(track):
 
 
 def test_missing_population_file_omits_line_without_falling_back_to_prior(track, tmp_path):
-    for name in ("aci_ellipse.json", "risk_prior_h3r7.csv", "targeting_metadata.json"):
+    for name in ("aci_ellipse.json", "targeting_metadata.json"):
         shutil.copyfile(DATA_DIR / name, tmp_path / name)
     model = RiskModel(tmp_path)
     ellipse = model.ellipse(track)
@@ -49,7 +49,7 @@ def test_population_line_uses_space_grouping_and_hundreds(track, people, formatt
 
 
 def test_population_precomputation_sums_counts_preserves_edges_and_ignores_nodata(tmp_path):
-    script = Path(__file__).resolve().parents[3] / "model/chernihiv/population_grid.py"
+    script = Path(__file__).resolve().parents[1] / "tools/population_grid.py"
     spec = importlib.util.spec_from_file_location("population_grid", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

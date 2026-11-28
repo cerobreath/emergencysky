@@ -45,6 +45,5 @@ def make_llm(provider: str, api_key: str | None = None, **_) -> LLMParser:
 
         return DeepSeekParser(api_key)
     raise NotImplementedError(
-        f"LLM provider {provider!r} is not implemented yet: choose DeepSeek or Claude first "
-        "(kb/12-llm-provider-options.md), then add llm/<provider>.py"
+        f"LLM provider {provider!r} is not implemented: use LLM_PROVIDER=deepseek or add llm/<provider>.py"
     )

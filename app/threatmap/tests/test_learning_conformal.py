@@ -21,7 +21,7 @@ def test_warmup_prequential_score_and_ties():
 
 
 def test_matches_existing_aci_ellipse_run_on_same_scores():
-    model_dir = Path(__file__).resolve().parents[3] / "model" / "chernihiv"
+    model_dir = Path(__file__).resolve().parents[1] / "tools"
     spec = importlib.util.spec_from_file_location("aci_ellipse_compatibility", model_dir / "aci_ellipse.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

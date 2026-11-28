@@ -5,17 +5,18 @@ import json
 import logging
 import math
 import os
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .config import ROOT
 from .geo import haversine_km
 
 log = logging.getLogger(__name__)
-REPO = Path(__file__).resolve().parents[4]
-FIREPOINT_BIN = Path(os.environ.get("FIREPOINT_EO_BIN", REPO / "firepoint" / ".venv" / "bin" / "firepoint-eo"))
-WORK_DIR = Path(os.environ.get("CONFIRMATION_DIR", REPO / "data" / "confirmations"))
+FIREPOINT_BIN = Path(os.environ.get("FIREPOINT_EO_BIN") or shutil.which("firepoint-eo") or "firepoint-eo")
+WORK_DIR = Path(os.environ.get("CONFIRMATION_DIR", ROOT / "var" / "confirmations"))
 S1_RADIUS_M = 2000
 S3_HALF_BOX_DEG = 0.05
 S3_HOURS_AFTER = 12

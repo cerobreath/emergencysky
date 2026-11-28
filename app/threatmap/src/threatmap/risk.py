@@ -33,6 +33,13 @@ def _oblast_rings(data_dir: Path) -> list | None:
     return boundary["outer"] + boundary["inner"]
 
 
+def load_prior(path: Path) -> dict[str, dict]:
+    if not path.is_file():
+        return {}
+    with path.open(encoding="utf-8") as stream:
+        return {row["h3"]: row for row in csv.DictReader(stream)}
+
+
 def parse_quiet_time(value: str) -> time:
     parsed = time.fromisoformat(value)
     if len(value) != 5 or parsed.tzinfo is not None or parsed.second or parsed.microsecond:
@@ -96,8 +103,7 @@ class RiskModel:
         self.data_dir = Path(data_dir)
         self.store = store
         self.offline_scale = offline_scale(self.data_dir)
-        with (self.data_dir / "risk_prior_h3r7.csv").open(encoding="utf-8") as stream:
-            self.prior = {row["h3"]: row for row in csv.DictReader(stream)}
+        self.prior = load_prior(self.data_dir / "risk_prior_h3r7.csv")
         self.population = PopulationGrid.load(self.data_dir / "ghsl_chernihiv_1km.npz", clip_rings=_oblast_rings(self.data_dir))
 
     @property

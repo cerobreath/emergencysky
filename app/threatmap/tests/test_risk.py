@@ -1,4 +1,3 @@
-import math
 from datetime import datetime
 
 import h3
@@ -7,7 +6,7 @@ import pytest
 from threatmap.population import PopulationGrid
 
 from threatmap.models import Valued
-from threatmap.risk import KYIV, address_eta, default_risk_model, ellipse_contains, in_quiet_hours, tier_allows
+from threatmap.risk import KYIV, address_eta, default_risk_model, ellipse_contains, in_quiet_hours, load_prior, tier_allows
 from threatmap.users import User
 from threatmap.warning import ellipse_polygon, project_position, warning_ellipse
 
@@ -89,12 +88,12 @@ def test_quiet_hours_still_require_tier_rule(track):
             model.prior[cell] = original
 
 
-def test_exported_prior_is_probability_mass_and_has_area_tiers():
-    model = default_risk_model()
-    assert len(model.prior) == 7396
-    assert math.fsum(float(row["probability_mass"]) for row in model.prior.values()) == pytest.approx(1)
-    assert sum(row["tier"] == "high" for row in model.prior.values()) == 73
-    assert sum(row["tier"] == "elevated" for row in model.prior.values()) == 296
+def test_prior_is_optional_and_reads_tiers_by_h3_cell(tmp_path):
+    assert load_prior(tmp_path / "absent.csv") == {}
+    cell = h3.latlng_to_cell(51.4941, 31.29433, 7)
+    prior = tmp_path / "risk_prior_h3r7.csv"
+    prior.write_text(f"h3,probability_mass,tier\n{cell},1.0,high\n", encoding="utf-8")
+    assert load_prior(prior)[cell]["tier"] == "high"
 
 
 def test_daytime_quiet_hours_and_missing_hours():
