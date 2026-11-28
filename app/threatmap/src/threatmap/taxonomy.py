@@ -115,12 +115,28 @@ class Taxonomy:
             return "?"
         return self.types[type_id].name_ru
 
+    def max_speed_kmh(self, type_id: str) -> float | None:
+        if type_id in _GENERIC_UAV:
+            return max(filter(None, (self.max_speed_kmh(x) for x in _JET_UAV)), default=None)
+        t = self.types.get(type_id)
+        if not t:
+            return None
+        for text in (t.speed_max, t.speed_typical):
+            figures = [float(x) for x in re.findall(r"\d{2,5}", text or "") if 30 <= float(x) <= 12000]
+            if figures:
+                return max(figures)
+        return None
+
     def prior_speed_kmh(self, type_id: str) -> float | None:
         t = self.types.get(type_id)
         if not t:
             return None
         m = re.search(r"\d{2,4}", t.speed_typical or "")
         return float(m.group()) if m else None
+
+
+_GENERIC_UAV = ("uav_unknown",)
+_JET_UAV = ("jet_shahed", "geran3", "geran4")
 
 
 @lru_cache(maxsize=1)

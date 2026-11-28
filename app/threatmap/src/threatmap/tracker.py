@@ -122,6 +122,10 @@ class Tracker:
         cap = ASSOC_MAX_KM_FAST if classes & _FAST_CLASSES else ASSOC_MAX_KM
         return min(cap, reach)
 
+    def _speed_cap(self, t: Track) -> float | None:
+        caps = [self.tax.max_speed_kmh(x) for x in t.type_candidates]
+        return max(caps) if caps and all(caps) else None
+
     def _position(self, obs: TargetObs):
         for role in (PlaceRole.AT, PlaceRole.VIA):
             for p in obs.places_with(role):
@@ -214,6 +218,7 @@ class Tracker:
             if prev:
                 v, h = kinematics(prev.latlon, prev.ts, (pos.lat, pos.lon), now)
                 if v is not None:
+                    v = min(v, self._speed_cap(t) or v)
                     t.speed, t.heading = Valued(float(round(v)), "computed"), Valued(float(round(h)), "computed")
             t.lost_since = None
         if obs.city_threat_explicit or (pr.city_threat_explicit and len(pr.targets) == 1):
