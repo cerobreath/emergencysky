@@ -43,6 +43,12 @@ async def _daily_learning(pipe):
             await asyncio.sleep(min(60, delay))
             continue
         try:
+            if pipe.delivery is not None:
+                checked = await pipe.delivery.confirmations.recheck_with_later_passes(pipe.filter.gaz, time.time())
+                log.info("sentinel re-checks: %d", checked)
+        except Exception:
+            log.exception("sentinel re-check failed")
+        try:
             result = await asyncio.to_thread(learn_database, pipe.store.path, int(time.time()))
             log.info("daily learning: %s", result)
         except Exception:

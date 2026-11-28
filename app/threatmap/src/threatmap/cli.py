@@ -25,7 +25,7 @@ def cmd_learn(a) -> int:
 
     store = Store(a.db)
     try:
-        result = run_daily(store, timestamp(a.as_of) if a.as_of else None, a.ova, a.news_dir)
+        result = run_daily(store, timestamp(a.as_of) if a.as_of else None, a.ova, a.news_dir, a.sentinel_dir)
         print(json.dumps(result, ensure_ascii=False, allow_nan=False))
     finally:
         store.db.close()
@@ -214,6 +214,8 @@ def main(argv: list[str] | None = None) -> int:
     learn.add_argument("--as-of", help="ISO timestamp; train on the previous 90 complete Kyiv days")
     learn.add_argument("--ova", help="local strike_events_ova CSV")
     learn.add_argument("--news-dir", help="local news JSONL directory")
+    learn.add_argument("--sentinel-dir", action="append",
+                       help="directory with firepoint-eo Sentinel-3 FRP / Sentinel-1 PWTT GeoJSON; repeatable")
     learn.set_defaults(func=cmd_learn)
 
     model = sub.add_parser("model", help="manage the active alert tier policy")

@@ -15,6 +15,8 @@ from .policy import learning_enabled, policies, promotion_gate
 from .prior import BayesianChangepoint, OnlineDirichlet
 from .promotion import DailyScore
 
+LOCATED_OUTCOMES = {"observed", "satellite"}
+
 
 def update_prior(previous, items, historical, first_day, last_day):
     names = sorted(set(historical) | {place for _, place in items} | set(previous.get("names", [])))
@@ -102,7 +104,7 @@ def paired_scores(store, start, end):
         label_key = fingerprint(outcome_ids)
         for value, outcome in pairs:
             labels.add(outcome["label"])
-            if (outcome["label"] == 1 and outcome.get("precision") == "observed" and
+            if (outcome["label"] == 1 and outcome.get("precision") in LOCATED_OUTCOMES and
                     outcome.get("latitude") is not None and outcome.get("longitude") is not None):
                 coverage.append(normalized_distance(value["ellipse"], outcome["latitude"], outcome["longitude"]) <= 1)
         for index, name in enumerate(("production", "challenger")):
@@ -164,7 +166,7 @@ def drift_metrics(store, new_metrics, start, end):
                                      "DDM on fractional daily means is a heuristic diagnostic."]}
 
 
-def run_daily(store, now=None, ova_path=None, news_dir=None):
+def run_daily(store, now=None, ova_path=None, news_dir=None, sentinel_dirs=None):
     now = int(time.time()) if now is None else int(now)
     if not learning_enabled():
         return {"enabled": False, "status": "learning_disabled"}
@@ -176,7 +178,7 @@ def run_daily(store, now=None, ova_path=None, news_dir=None):
     previous = store.learning_state("prior", {})
     if previous.get("last_day", "") > last_day:
         raise ValueError("daily learning cannot run before its saved checkpoint")
-    votes, items, historical, outcomes, ingestion = harvest(store, start, end, ova_path, news_dir)
+    votes, items, historical, outcomes, ingestion = harvest(store, start, end, ova_path, news_dir, sentinel_dirs)
     reliability = fit_reliability(votes)
     prior = update_prior(previous, items, historical, first.isoformat(), last_day)
     with store.db:

@@ -23,6 +23,9 @@ S1_CAP = 0.6
 S3_CAP = 0.85
 MIN_VALIDATED_AREA_M2 = 6400
 COORD_ROUNDING_DEG = 0.05
+REQUEST_FILE = "request.json"
+RECHECK_STAGES = (("first_passes", 24 * 3600), ("final", 8 * 24 * 3600))
+RECHECK_HORIZON_S = 14 * 24 * 3600
 
 
 @dataclass
@@ -78,6 +81,20 @@ def run_tool(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run([str(FIREPOINT_BIN), *args], capture_output=True, text=True, timeout=1800)
 
 
+def s3_confidence(properties: dict) -> float:
+    frp = float(properties.get("frp_mw") or 0)
+    uncertainty = float(properties.get("frp_uncertainty_mw") or frp)
+    return round(S3_CAP * max(0.2, 1 - min(1.0, uncertainty / max(frp, 1e-6))), 3)
+
+
+def s1_confidence(properties: dict) -> float:
+    agree = (properties.get("tracks_agree") or 0) / max(properties.get("tracks_total") or 1, 1)
+    z = abs(properties.get("max_abs_z") or 0)
+    small = float(properties.get("area_m2") or 0) < MIN_VALIDATED_AREA_M2
+    confidence = S1_CAP * agree * (1 - math.exp(-max(z - 2, 0) / 1.5)) * (0.5 if small else 1.0)
+    return round(max(0.05, confidence), 3)
+
+
 def sentinel3_evidence(lat: float, lon: float, event: datetime, out: Path) -> list[Evidence]:
     bbox = f"{lon - S3_HALF_BOX_DEG},{lat - S3_HALF_BOX_DEG},{lon + S3_HALF_BOX_DEG},{lat + S3_HALF_BOX_DEG}"
     target = out / "s3_hotspots.geojson"
@@ -88,11 +105,9 @@ def sentinel3_evidence(lat: float, lon: float, event: datetime, out: Path) -> li
     evidence = []
     for feature in json.loads(target.read_text()).get("features", []):
         p = feature["properties"]
-        frp = float(p.get("frp_mw") or 0)
-        uncertainty = float(p.get("frp_uncertainty_mw") or frp)
-        confidence = S3_CAP * max(0.2, 1 - min(1.0, uncertainty / max(frp, 1e-6)))
         night = "ніч" if not p.get("is_day") else "день"
-        evidence.append(Evidence("Sentinel-3 SLSTR", p["time"], round(confidence, 3), f"теплова аномалія {frp:.1f} МВт, {night}"))
+        evidence.append(Evidence("Sentinel-3 SLSTR", p["time"], s3_confidence(p),
+                                 f"теплова аномалія {float(p.get('frp_mw') or 0):.1f} МВт, {night}"))
     return evidence
 
 
@@ -109,18 +124,15 @@ def sentinel1_evidence(lat: float, lon: float, event: datetime, out: Path) -> li
     evidence = []
     for feature in json.loads(zones_path.read_text()).get("features", []):
         p = feature["properties"]
-        agree = (p.get("tracks_agree") or 0) / max(p.get("tracks_total") or 1, 1)
-        z = abs(p.get("max_abs_z") or 0)
-        small = float(p.get("area_m2") or 0) < MIN_VALIDATED_AREA_M2
-        confidence = S1_CAP * agree * (1 - math.exp(-max(z - 2, 0) / 1.5)) * (0.5 if small else 1.0)
-        evidence.append(Evidence("Sentinel-1 PWTT", observed, round(max(0.05, confidence), 3),
+        evidence.append(Evidence("Sentinel-1 PWTT", observed, s1_confidence(p),
                                  f"зміна відбиття {p.get('mean_db', 0):+.1f} дБ, {p.get('tracks_agree')}/{p.get('tracks_total')} орбіт"))
     return evidence
 
 
 def confirm(lat: float, lon: float, event: datetime, area_label: str, sensors: tuple[str, ...] = ("s3", "s1")) -> Confirmation:
-    out = WORK_DIR / f"{event:%Y%m%dT%H%M}_{coarse(lat)}_{coarse(lon)}"
+    out = cached_result_dir(lat, lon, event)
     out.mkdir(parents=True, exist_ok=True)
+    (out / REQUEST_FILE).write_text(json.dumps({"event_utc": event.isoformat(), "area": area_label}, ensure_ascii=False))
     evidence = []
     if "s3" in sensors:
         evidence += sentinel3_evidence(lat, lon, event, out)
@@ -160,26 +172,57 @@ def cached_result_dir(lat: float, lon: float, event: datetime) -> Path:
     return WORK_DIR / f"{event:%Y%m%dT%H%M}_{coarse(lat)}_{coarse(lon)}"
 
 
-def guarded_confirm(lat: float, lon: float, event: datetime, area_label: str) -> Confirmation:
-    use_s1 = os.environ.get("CONFIRMATION_S1") == "1"
-    sensors = ("s3", "s1") if use_s1 else ("s3",)
-    already_cached = (cached_result_dir(lat, lon, event) / ("s1" if use_s1 else "s3_hotspots.geojson")).exists()
-    if already_cached:
-        return confirm(lat, lon, event, area_label, sensors)
+def configured_sensors() -> tuple[tuple[str, ...], int]:
+    if os.environ.get("CONFIRMATION_S1") == "1":
+        return ("s3", "s1"), S1_PU_ESTIMATE
+    return ("s3",), 0
+
+
+def spend_budget(cost: int) -> bool:
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     spent = load_budget(day)
     max_runs = int(os.environ.get("CONFIRMATION_MAX_REAL_PER_DAY", DEFAULT_DAILY_RUNS))
     max_pu = int(os.environ.get("CONFIRMATION_MAX_PU_PER_DAY", DEFAULT_DAILY_PU))
-    cost = S1_PU_ESTIMATE if use_s1 else 0
     if spent["runs"] >= max_runs or spent["pu"] + cost > max_pu:
-        return fake_confirm(lat, lon, event, area_label)
-    result = confirm(lat, lon, event, area_label, sensors)
+        return False
     save_budget(day, {"runs": spent["runs"] + 1, "pu": spent["pu"] + cost})
-    return result
+    return True
+
+
+def guarded_confirm(lat: float, lon: float, event: datetime, area_label: str) -> Confirmation:
+    sensors, cost = configured_sensors()
+    already_cached = (cached_result_dir(lat, lon, event) / ("s1" if "s1" in sensors else "s3_hotspots.geojson")).exists()
+    if already_cached:
+        return confirm(lat, lon, event, area_label, sensors)
+    if not spend_budget(cost):
+        return fake_confirm(lat, lon, event, area_label)
+    return confirm(lat, lon, event, area_label, sensors)
+
+
+def budgeted_confirm(lat: float, lon: float, event: datetime, area_label: str) -> Confirmation | None:
+    sensors, cost = configured_sensors()
+    if not spend_budget(cost):
+        return None
+    return confirm(lat, lon, event, area_label, sensors)
+
+
+def real_runs_enabled() -> bool:
+    return os.environ.get("CONFIRMATION_RUNNER") == "real"
 
 
 def default_runner():
-    return guarded_confirm if os.environ.get("CONFIRMATION_RUNNER") == "real" else fake_confirm
+    return guarded_confirm if real_runs_enabled() else fake_confirm
+
+
+def due_rechecks(data: dict, age_s: float) -> list[str]:
+    done = set(data.get("rechecks", []))
+    return [stage for stage, min_age in RECHECK_STAGES if age_s >= min_age and stage not in done]
+
+
+def merged_evidence(new: list[Evidence], old: list[dict]) -> list[Evidence]:
+    seen = {(e.sensor, e.observed_utc, e.detail) for e in new}
+    kept = [Evidence(**item) for item in old if (item["sensor"], item["observed_utc"], item["detail"]) not in seen]
+    return [*new, *kept]
 
 
 class ConfirmationJobs:
@@ -238,3 +281,28 @@ class ConfirmationJobs:
     async def wait(self) -> None:
         while self.tasks:
             await asyncio.gather(*list(self.tasks.values()))
+
+    async def recheck_with_later_passes(self, gazetteer, now: float, runner=None) -> int:
+        runner = runner or (budgeted_confirm if real_runs_enabled() else None)
+        if runner is None:
+            return 0
+        checked = 0
+        for row in self.store.q("SELECT event_utc,area,event FROM confirmation_events ORDER BY event_utc"):
+            event = datetime.fromisoformat(row["event_utc"])
+            age = now - event.timestamp()
+            stored = json.loads(row["event"])["data"]
+            stages = due_rechecks(stored, age)
+            if age > RECHECK_HORIZON_S or not stages:
+                continue
+            place, _ = gazetteer.resolve(row["area"])
+            if place is None or place.latlon is None:
+                continue
+            result = await asyncio.to_thread(runner, *place.latlon, event, row["area"])
+            if result is None:
+                break
+            result.evidence = merged_evidence(result.evidence, stored.get("evidence", []))
+            refreshed = result.event()
+            refreshed["data"]["rechecks"] = sorted({*stored.get("rechecks", []), *stages})
+            self.store.save_confirmation(refreshed)
+            checked += 1
+        return checked

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import re
 from collections import Counter
 from datetime import datetime, timezone
@@ -11,9 +12,12 @@ from zoneinfo import ZoneInfo
 import h3
 import numpy as np
 
+from ..confirmation import WORK_DIR
 from ..config import CITY_LATLON, CITY_NAME, ROOT
+from ..geo import haversine_km
 from .labels import ABSTAIN, LabelVote, dawid_skene, source_dependence
 from .online import fingerprint
+from .sentinel import read_detections
 
 KYIV = ZoneInfo("Europe/Kyiv")
 PROJECT = ROOT.parent.parent
@@ -23,6 +27,9 @@ EXPLOSION = re.compile(r"вибух|прил[ьі]т|влучан|бахнул|�
 REGIONAL = re.compile(r"район[уі]?\b|област|громад", re.I)
 NEWS_EXPLOSION = re.compile(r"(Чернігов\w*|у місті).{0,60}(вибух|чутно)|вибух\w*.{0,40}Чернігов", re.I | re.S)
 NOT_REALTIME = re.compile(r"вчора|уночі|минулої|за добу|за минулу|підсумк|без загрози|навчальн", re.I)
+SENTINEL_DIRS = (PROJECT / "data/chernihiv-eo", WORK_DIR)
+PLACE_MATCH_KM = 10
+OUTCOME_MIN_CONFIDENCE = 0.3
 
 
 def timestamp(value):
@@ -34,10 +41,42 @@ def day_of(ts):
     return datetime.fromtimestamp(ts, KYIV).date().isoformat()
 
 
-def harvest(store, start, end, ova_path=None, news_dir=None):
+def nearest_place(places, latitude, longitude):
+    distance, name = min(((haversine_km(latlon, (latitude, longitude)), name) for name, latlon in places.items()),
+                         default=(math.inf, None))
+    return name if distance <= PLACE_MATCH_KM else None
+
+
+def satellite_evidence(directories, places, start, end):
+    detections, summary = read_detections(directories)
+    votes, outcomes, unmatched = [], {}, 0
+    for detection in detections:
+        item_ts = detection.event_ts if detection.event_ts is not None else detection.observed_ts
+        if not start <= item_ts < end or detection.observed_ts >= end:
+            continue
+        place = nearest_place(places, detection.latitude, detection.longitude)
+        if place is None:
+            unmatched += 1
+            continue
+        votes.append(LabelVote(detection.source, (day_of(item_ts), place), detection.observed_ts))
+        if detection.event_ts is None or detection.confidence < OUTCOME_MIN_CONFIDENCE:
+            continue
+        key = fingerprint([detection.source, detection.event_ts, round(detection.latitude, 4), round(detection.longitude, 4)])
+        outcomes[key] = {
+            "ts": detection.event_ts, "label": 1, "cell": h3.latlng_to_cell(detection.latitude, detection.longitude, 7),
+            "latitude": detection.latitude, "longitude": detection.longitude, "source": detection.source,
+            "independent": True, "precision": "satellite", "observed_ts": detection.observed_ts,
+            "confidence": detection.confidence,
+        }
+    return votes, outcomes, {**summary, "votes": len(votes), "outcomes": len(outcomes), "unmatched": unmatched}
+
+
+def harvest(store, start, end, ova_path=None, news_dir=None, sentinel_dirs=None):
     ova_path = Path(ova_path) if ova_path is not None else PROJECT / "model/chernihiv/out/strike_events_ova.csv"
     news_dir = Path(news_dir) if news_dir is not None else PROJECT / "data/telegram"
+    sentinel_dirs = SENTINEL_DIRS if sentinel_dirs is None else tuple(map(Path, sentinel_dirs))
     votes, outcomes, prior_items, historical = [], {}, set(), Counter()
+    places = {CITY_NAME: CITY_LATLON}
     counts = Counter()
 
     def post(source, ts, text):
@@ -79,6 +118,8 @@ def harvest(store, start, end, ova_path=None, news_dir=None):
                 ts = timestamp(row["post_utc"])
                 if ts >= end or not row.get("place"):
                     continue
+                if row.get("lat") and row.get("lon"):
+                    places.setdefault(row["place"], (float(row["lat"]), float(row["lon"])))
                 if ts < start:
                     historical[row["place"]] += 1
                     continue
@@ -86,9 +127,12 @@ def harvest(store, start, end, ova_path=None, news_dir=None):
                 votes.append(LabelVote("ova", item, ts))
                 prior_items.add(item)
                 ova_count += 1
+    satellite_votes, satellite_outcomes, satellite = satellite_evidence(sentinel_dirs, places, start, end)
+    votes += satellite_votes
+    outcomes.update(satellite_outcomes)
     return sorted(set(votes), key=lambda vote: (vote.timestamp, vote.source, vote.item)), prior_items, historical, outcomes, {
         "stored_messages": len(rows), "posts_by_source": dict(counts), "ova_rows": ova_count,
-        "ova_available": ova_path.is_file(), "news_available": news_dir.is_dir(),
+        "ova_available": ova_path.is_file(), "news_available": news_dir.is_dir(), "sentinel": satellite,
     }
 
 
