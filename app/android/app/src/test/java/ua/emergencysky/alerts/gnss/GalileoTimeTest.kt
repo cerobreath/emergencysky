@@ -11,15 +11,15 @@ private fun gps(week: Long, towSeconds: Double): Long = week * WEEK * NANOS + (t
 
 class GalileoTimeTest {
     @Test
-    fun gstWeekIsGpsWeekMinus1024AndThePageStartsAtTheEvenSecondBeforeTheLastOne() {
-        assertEquals(Gst(1376, 98), inavPageStart(gps(2400, 100.3)))
-        assertEquals(Gst(1376, 98), inavPageStart(gps(2400, 101.9)))
-        assertEquals(Gst(1376, 100), inavPageStart(gps(2400, 102.0)))
+    fun gstWeekIsGpsWeekMinus1024AndE1bPagesStartAtOddSeconds() {
+        assertEquals(Gst(1376, 97), inavPageStart(gps(2400, 99.1)))
+        assertEquals(Gst(1376, 97), inavPageStart(gps(2400, 100.9)))
+        assertEquals(Gst(1376, 99), inavPageStart(gps(2400, 101.0)))
     }
 
     @Test
     fun aPageDeliveredJustAfterTheWeekStartsBelongsToThePreviousWeek() {
-        assertEquals(Gst(1375, 604_798), inavPageStart(gps(2400, 1.0)))
+        assertEquals(Gst(1375, 604_799), inavPageStart(gps(2400, 1.5)))
     }
 
     @Test

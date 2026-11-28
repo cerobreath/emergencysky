@@ -161,7 +161,7 @@ class GnssMonitor(
     }
 
     private fun publishOsnmaPipeline() {
-        val supported = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val supported = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             locationManager.gnssCapabilities.hasNavigationMessages()
         } else {
             null

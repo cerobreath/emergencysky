@@ -10,6 +10,7 @@ import ua.emergencysky.alerts.osnma.splitAndroidGalileoInav
 private val GALILEO_SVNS = 1..36
 private const val DUMMY_WORD_TYPE = 63
 private const val AUTHENTICATION_FRESH_SECONDS = 600L
+private const val DONT_USE = "dont-use"
 private const val EVEN_PAGE_TYPE_BIT = 1
 private const val ODD_PAGE_TYPE_BIT = 115
 
@@ -31,7 +32,8 @@ class GalileoOsnmaFeeder(private val osnma: Osnma = operationalOsnma()) {
     fun observation(elapsedMs: Long): OsnmaObservation {
         val stats = osnma.stats
         val now = latestGst
-        val authenticated = if (now == null) emptySet() else GALILEO_SVNS.filter { svn ->
+        val trusted = stats.krootVerified && stats.nmaStatus != DONT_USE
+        val authenticated = if (now == null || !trusted) emptySet() else GALILEO_SVNS.filter { svn ->
             val data = osnma.cedAndStatus(svn) ?: return@filter false
             gstSeconds(now) - gstSeconds(data.gst) <= AUTHENTICATION_FRESH_SECONDS
         }.toSet()
