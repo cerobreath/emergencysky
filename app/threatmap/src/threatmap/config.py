@@ -5,6 +5,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+REPO = ROOT.parents[1]
+_DESKTOP_EXPORTS = ROOT / "kb" / "data-samples" / "exports"
+DEFAULT_EXPORTS = _DESKTOP_EXPORTS if _DESKTOP_EXPORTS.is_dir() else REPO / "data" / "telegram"
 DATA_DIR = ROOT / "data"
 
 CITY_NAME = "Чернігів"

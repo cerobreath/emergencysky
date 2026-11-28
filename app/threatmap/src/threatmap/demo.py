@@ -10,14 +10,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .backtest import EXPORTS
 from .bot import RecordingSender, SilentSender, TelegramBot
-from .config import ROOT
+from .config import DEFAULT_EXPORTS, ROOT
 from .confirmation import fake_confirm, guarded_confirm
 from .delivery import DeliveryQueue, RateLimiter
 from .pipeline import Pipeline
 from .risk import KYIV
-from .sources.export import merge_streams, read_export
+from .sources.export import load_exports
 from .store import Store
 from .targeting import TargetedDelivery
 from .users import Users
@@ -60,12 +59,11 @@ async def replay(start: str, end: str, speed: float = 10, fake_subscribers=(), e
     first, last = kyiv_timestamp(start), kyiv_timestamp(end)
     if last <= first:
         raise ValueError("demo end must be after start")
-    exports = Path(exports or ROOT / "kb/data-samples/exports")
-    paths = [(key, exports / directory / "result.json") for key, directory in EXPORTS.items()]
-    streams = [read_export(path, key) for key, path in paths if path.exists()]
-    if not streams:
-        raise ValueError("no Telegram exports found")
-    messages = [message for message in merge_streams(*streams) if first <= message.ts <= last]
+    exports = Path(exports or DEFAULT_EXPORTS)
+    available = load_exports(exports)
+    if not available:
+        raise ValueError(f"no Telegram exports found in {exports}")
+    messages = [message for message in available if first <= message.ts <= last]
     store = store or Store(":memory:")
     users = Users(store, 0)
     for number, (latitude, longitude, tier) in enumerate(fake_subscribers, 1):
@@ -79,7 +77,8 @@ async def replay(start: str, end: str, speed: float = 10, fake_subscribers=(), e
     limiter = sender.limiter if isinstance(sender, TelegramBot) else RateLimiter(clock, sleep)
     queue = DeliveryQueue(limiter, transport_limited=isinstance(sender, TelegramBot))
     runner = confirmation_runner or (fake_confirm if confirmation == "fake" else guarded_confirm)
-    delivery = TargetedDelivery(users, sender, queue=queue, confirmation_runner=runner)
+    delivery = TargetedDelivery(users, sender, queue=queue, confirmation_runner=runner,
+                                online_tiles=isinstance(sender, TelegramBot))
     pipeline = Pipeline(store, SilentSender(), delivery=delivery)
     beginning = clock()
     index = 0

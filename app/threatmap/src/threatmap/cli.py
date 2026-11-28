@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from .analytics import cost_report, day_window, month_window, stats_report
-from .config import ROOT, Settings
+from .config import DEFAULT_EXPORTS, ROOT, Settings
 from .store import Store
 
 
@@ -90,7 +90,7 @@ def cmd_agent_replay(a) -> int:
     from datetime import datetime
 
     from .agent import make_agent
-    from .backtest import EXPORTS, KYIV, merge_streams, read_export
+    from .backtest import KYIV, load_exports
     from .bot import RecordingSender
     from .models import RawMessage
     from .pipeline import Pipeline
@@ -101,9 +101,7 @@ def cmd_agent_replay(a) -> int:
         msgs = [RawMessage(r["source"], r["msg_id"], r["ts"], r["text"] or "", reply_to=r.get("reply_to"),
                            edited_ts=r.get("edited_ts"), author=r.get("author")) for r in rows]
     else:
-        root = Path(a.exports)
-        msgs = merge_streams(*[read_export(root / EXPORTS[k] / "result.json", k) for k in EXPORTS
-                               if (root / EXPORTS[k] / "result.json").exists()])
+        msgs = load_exports(a.exports)
     t0 = datetime.fromisoformat(a.start).replace(tzinfo=KYIV).timestamp() if a.start else 0
     t1 = datetime.fromisoformat(a.end).replace(tzinfo=KYIV).timestamp() if a.end else 1e12
     msgs = sorted((m for m in msgs if t0 <= m.ts <= t1), key=lambda m: m.ts)
@@ -230,14 +228,14 @@ def main(argv: list[str] | None = None) -> int:
     demo.add_argument("--start", required=True, help="YYYY-MM-DD HH:MM (Kyiv time)")
     demo.add_argument("--end", required=True, help="YYYY-MM-DD HH:MM (Kyiv time)")
     demo.add_argument("--speed", type=float, default=10)
-    demo.add_argument("--exports", default=str(ROOT / "kb/data-samples/exports"))
+    demo.add_argument("--exports", default=str(DEFAULT_EXPORTS))
     demo.add_argument("--db", help="subscriber SQLite database; offline default is in memory")
     demo.add_argument("--fake-subscriber", action="append", type=parse_subscriber, default=[])
     demo.add_argument("--confirmation", choices=("fake", "real"), default="fake")
     demo.set_defaults(func=cmd_demo)
 
     b = sub.add_parser("backtest", help="replay channel exports through the pipeline and score the alert")
-    b.add_argument("--exports", default=str(ROOT / "kb" / "data-samples" / "exports"))
+    b.add_argument("--exports", default=str(DEFAULT_EXPORTS))
     b.add_argument("--db", default=":memory:")
     b.add_argument("--start", help="YYYY-MM-DD (Kyiv time)")
     b.add_argument("--end", help="YYYY-MM-DD (Kyiv time)")
@@ -256,12 +254,12 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--at", required=True, help="YYYY-MM-DD HH:MM (Kyiv time)")
     m.add_argument("--view", default="auto", choices=["auto", "oblast", "city"])
     m.add_argument("--out", default="var/map.png")
-    m.add_argument("--exports", default=str(ROOT / "kb" / "data-samples" / "exports"))
+    m.add_argument("--exports", default=str(DEFAULT_EXPORTS))
     m.set_defaults(func=cmd_render)
 
     ar = sub.add_parser("agent-replay", help="replay messages through the agent on a virtual clock (real DeepSeek)")
     ar.add_argument("--json", help="messages as JSON rows (source,msg_id,ts,text,reply_to,edited_ts,author)")
-    ar.add_argument("--exports", default=str(ROOT / "kb" / "data-samples" / "exports"))
+    ar.add_argument("--exports", default=str(DEFAULT_EXPORTS))
     ar.add_argument("--start", help="YYYY-MM-DD[ HH:MM] Kyiv")
     ar.add_argument("--end", help="YYYY-MM-DD[ HH:MM] Kyiv")
     ar.add_argument("--db", default=":memory:")

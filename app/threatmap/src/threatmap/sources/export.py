@@ -2,12 +2,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from datetime import datetime
 from pathlib import Path
 
 from ..models import RawMessage
 
 _SALT = "threatmap-author:"
+EXPORT_DIRS = {
+    "alpha": "alpha", "bravo": "bravo", "group": "relay",
+    "citychat": "citychat", "charlie": "charlie", "delta": "delta",
+    "echo": "echo",
+}
+_EDIT_GRACE_S = 60
 
 
 def pseudonym(from_id: str | None) -> str | None:
@@ -37,9 +44,53 @@ def read_export(path: str | Path, source: str, is_group: bool | None = None) -> 
             ts=ts,
             text=_text(m),
             reply_to=m.get("reply_to_message_id"),
-            edited_ts=edited if edited and edited - ts > 60 else None,
+            edited_ts=edited if edited and edited - ts > _EDIT_GRACE_S else None,
             author=pseudonym(m.get("from_id")) if group else None,
         )
+
+
+def _iso_ts(value: str | None) -> int | None:
+    return int(datetime.fromisoformat(value).timestamp()) if value else None
+
+
+def read_jsonl(path: str | Path, source: str) -> Iterator[RawMessage]:
+    with Path(path).open(encoding="utf-8") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            m = json.loads(line)
+            text = m.get("text") or ""
+            if not text:
+                continue
+            ts = _iso_ts(m["date"])
+            edited = _iso_ts(m.get("edit_date"))
+            yield RawMessage(
+                source=source,
+                msg_id=int(m["id"]),
+                ts=ts,
+                text=text,
+                reply_to=m.get("reply_to"),
+                edited_ts=edited if edited and edited - ts > _EDIT_GRACE_S else None,
+                author=None,
+            )
+
+
+def export_path(root: str | Path, source: str) -> Path | None:
+    root = Path(root)
+    desktop = root / EXPORT_DIRS.get(source, source) / "result.json"
+    if desktop.exists():
+        return desktop
+    dump = root / f"{source}.jsonl"
+    return dump if dump.exists() else None
+
+
+def load_exports(root: str | Path, sources: Iterable[str] | None = None) -> list[RawMessage]:
+    streams = []
+    for source in sources or EXPORT_DIRS:
+        path = export_path(root, source)
+        if path is not None:
+            streams.append(read_jsonl(path, source) if path.suffix == ".jsonl" else read_export(path, source))
+    return merge_streams(*streams)
 
 
 def merge_streams(*streams: Iterator[RawMessage]) -> list[RawMessage]:

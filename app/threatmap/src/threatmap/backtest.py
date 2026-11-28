@@ -12,14 +12,11 @@ from .alert import AlertPolicy
 from .bot import RecordingSender
 from .config import ROOT
 from .pipeline import Pipeline
-from .sources.export import merge_streams, read_export
+from .sources.export import EXPORT_DIRS, load_exports, merge_streams, read_export
 from .store import Store
 
 KYIV = ZoneInfo("Europe/Kyiv")
-EXPORTS = {
-    "alpha": "alpha", "bravo": "bravo", "group": "relay",
-    "citychat": "citychat", "charlie": "charlie",
-}
+EXPORTS = EXPORT_DIRS
 TRUTH = ROOT / "kb" / "research" / "explosion-events.csv"
 
 
@@ -95,12 +92,7 @@ def score(alert_ts: list[int], truth: list[Truth], start: int, end: int) -> Scor
 
 async def _replay(exports_dir: Path, db: str, start: int | None, end: int | None, policy: AlertPolicy | None,
                   sources: list[str], llm=None) -> tuple[Pipeline, RecordingSender]:
-    streams = []
-    for key in sources:
-        p = exports_dir / EXPORTS[key] / "result.json"
-        if p.exists():
-            streams.append(read_export(p, key))
-    msgs = merge_streams(*streams)
+    msgs = load_exports(exports_dir, sources)
     sender = RecordingSender()
     pipe = Pipeline(Store(db), sender, llm=llm, policy=policy)
     n = 0
