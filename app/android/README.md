@@ -40,6 +40,19 @@ A jamming or spoofing state holds until the evidence clears: for the AGC rules, 
 
 All thresholds are in `integrity/Thresholds.kt` and are not yet calibrated on real phones. Chernihiv jamming episodes are the obvious calibration set.
 
+### Galileo OSNMA
+
+OSNMA (Open Service Navigation Message Authentication) is free for all users; it signs the Galileo navigation data so a receiver can tell genuine ephemeris and clock data from forged data. No Android release or phone chipset exposes it, so the app does it itself:
+
+- `osnma/` is a Kotlin port of [galileo-osnma](https://github.com/daniestevez/galileo-osnma) (Apache-2.0, see `osnma/NOTICE.md`): DSM-KROOT/PKR, Merkle tree, TESLA chain, MACK, MACSEQ and tag checks, P-256 and P-521, HMAC-SHA-256 and CMAC-AES, SHA-256 and SHA3-256. It passes the official GSC test vectors: configuration 1 verifies 12,532 tags with 0 failures, configuration 2 verifies 10,582 with 0 failures, and the chain renewal, chain revocation, new public key, public key revocation and alert scenarios behave as upstream expects. Flipping one navigation bit of one satellite fails exactly that satellite's tags.
+- `osnma/OsnmaKeys.kt` embeds the operational Merkle tree root (`832E15ED…F04E`, the one OSNMAlib uses for its live Galmon and Septentrio runs) and public key ID 2 (applicable since 2025-12-10), checked against the root with its Merkle proof. Later keys arrive in the signal (DSM-PKR) and are checked against the same root.
+- `gnss/GnssMonitor.kt` receives `GnssNavigationMessage` `TYPE_GAL_I` pages, `gnss/GalileoOsnmaFeeder.kt` splits the 228-bit Android page into the 128-bit word and the 40-bit OSNMA field, drops pages that fail parity, alert pages and dummy words, and feeds the rest.
+- The page time comes from the GNSS clock (`GnssClock` full bias): GST week = GPS week − 1024, and an E1-B page starts at an odd second, so a page delivered less than 2 s after it ends belongs to the odd second 2–4 s earlier (`gnss/GalileoTime.kt`). TESLA is only secure if the receiver time is independently right, so pages are used only while GNSS time agrees with network time (1 s on the NTP clock, 10 s on auto time) within the last minute.
+- `integrity/OsnmaEvidence.kt` turns the results into: authenticated satellites, coverage (share of the last 30 subframes with a newly verified tag), and the spoofing indicator `OSNMA_TAG_FAILURE`, raised when failed tags outnumber verified ones over 10 minutes, but only after this phone has verified at least one tag, so a timing or decoding problem on a phone that never worked cannot fake a spoofing alarm.
+- Settings → "Перевірка Galileo OSNMA" (on by default) registers the navigation message callback and requests full GNSS tracking (`GnssMeasurementRequest.setFullTracking`, Android 12+), which costs battery.
+
+Limits: phones decode I/NAV pages intermittently (under 10 % of the time on most phones per GPS Solutions, Nov 2025), so OSNMA is an occasional confirmation, not a continuous check. OSNMA authenticates data, not the ranging signal: a relay that rebroadcasts genuine signals with a delay passes it. Android does not say whether a `TYPE_GAL_I` page came from E1-B or E5b-I; the app treats every page as E1-B, which matches the E1 + E5a phones we target. Not yet tested on a phone.
+
 ## Which place is used for alarms
 
 `location/AlertLocation.kt`:
@@ -60,12 +73,12 @@ Toolchain installed for this machine: JDK 21 in `~/.local/toolchains/jdk-21`, An
 ```bash
 cd app/android
 export JAVA_HOME=~/.local/toolchains/jdk-21
-./gradlew :app:testDebugUnitTest      # detector, zones, alarm book, location policy
+./gradlew :app:testDebugUnitTest      # detector, zones, alarm book, location policy, OSNMA
 ./gradlew :app:assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`local.properties` (ignored) points at the SDK. Debug builds allow plain HTTP for a LAN demo server; release builds allow HTTPS only.
+`local.properties` (ignored) points at the SDK. The full OSNMA test-vector runs need the GSC vectors in `app/android/build/osnma-test-vectors/` (copy `tests/icd_test_vectors/*` from OSNMAlib there); without them those tests are skipped and only the committed four-subframe fixture runs. Debug builds allow plain HTTP for a LAN demo server; release builds allow HTTPS only.
 
 ### Demo against a replayed raid
 
@@ -99,7 +112,7 @@ A change that breaks this shape needs a new `schema` value; the app rejects sche
 ## Not done yet
 
 - Thresholds calibrated on real jamming and spoofing logs; a GNSS feature log to collect them.
-- Galileo OSNMA from raw `TYPE_GAL_I` pages (layer 2 of the research); the app does not request navigation messages yet.
+- OSNMA on real phones: measure how often each phone delivers I/NAV pages and how much battery full tracking costs.
 - Push delivery: the app polls every 10 s from a foreground service, which costs battery and needs the network.
 - The `direct` tier (needs the H3 prior on the phone), quiet hours, restart after reboot.
 - The feed is not exposed in the cluster: the Helm chart has no port or ingress, and a public feed needs HTTPS.
