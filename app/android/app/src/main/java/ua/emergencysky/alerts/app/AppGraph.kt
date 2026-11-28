@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.maplibre.android.MapLibre
 import ua.emergencysky.alerts.data.SettingsStore
 import ua.emergencysky.alerts.feed.FeedState
+import ua.emergencysky.alerts.gnss.OsnmaPipeline
 import ua.emergencysky.alerts.integrity.IntegrityReport
 import ua.emergencysky.alerts.location.AlertLocation
 import ua.emergencysky.alerts.location.LocationNotice
@@ -26,6 +27,7 @@ object GuardStatus {
     val location = MutableStateFlow(AlertLocation(null, LocationSource.NONE, LocationNotice.NO_LOCATION, null))
     val feed = MutableStateFlow(FeedState())
     val risks = MutableStateFlow<List<ZoneRisk>>(emptyList())
+    val osnma = MutableStateFlow<OsnmaPipeline?>(null)
 }
 
 class EmergencySkyApp : Application() {

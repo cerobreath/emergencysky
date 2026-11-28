@@ -17,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -26,6 +27,7 @@ import ua.emergencysky.alerts.feed.FeedClient
 import ua.emergencysky.alerts.feed.FeedState
 import ua.emergencysky.alerts.feed.zonesUrl
 import ua.emergencysky.alerts.geo.haversineKm
+import ua.emergencysky.alerts.gnss.GalileoOsnmaFeeder
 import ua.emergencysky.alerts.gnss.GnssMonitor
 import ua.emergencysky.alerts.integrity.AgcBaseline
 import ua.emergencysky.alerts.integrity.GnssFix
@@ -82,6 +84,7 @@ class GuardService : Service() {
         detector?.let { settings.agcBaseline = it.baseline.encode() }
         notifier.cancelLocationNotice()
         GuardStatus.running.value = false
+        GuardStatus.osnma.value = null
         super.onDestroy()
     }
 
@@ -94,16 +97,31 @@ class GuardService : Service() {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         val started = runCatching { ServiceCompat.startForeground(this, SERVICE_NOTIFICATION_ID, notification, type) }
         if (started.isFailure) return false
-        val detector = IntegrityDetector(baseline = AgcBaseline.decode(settings.agcBaseline))
-        this.detector = detector
-        monitor = GnssMonitor(this, detector, ::onReport).also { it.start() }
+        this.detector = IntegrityDetector(baseline = AgcBaseline.decode(settings.agcBaseline))
+        startMonitor(settings.osnmaEnabled.value)
         GuardStatus.running.value = true
         scope.launch { pollFeed() }
         scope.launch { tick() }
         scope.launch {
+            settings.osnmaEnabled.drop(1).collect { enabled -> if (!startMonitor(enabled)) stopSelf() }
+        }
+        scope.launch {
             combine(settings.manualPoint, settings.lastTrustedPoint, settings.sensitivity, GuardStatus.feed) { _, _, _, _ -> }
                 .collect { refresh() }
         }
+        return true
+    }
+
+    private fun startMonitor(osnma: Boolean): Boolean {
+        val detector = detector ?: return false
+        monitor?.stop()
+        monitor = null
+        GuardStatus.osnma.value = null
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        val feeder = if (osnma) GalileoOsnmaFeeder() else null
+        monitor = GnssMonitor(this, detector, feeder, ::onReport) { GuardStatus.osnma.value = it }.also { it.start() }
         return true
     }
 

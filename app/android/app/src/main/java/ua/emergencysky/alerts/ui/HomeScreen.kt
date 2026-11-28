@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -87,6 +88,8 @@ fun HomeScreen(onPickLocation: () -> Unit) {
     val lastTrusted by settings.lastTrustedPoint.collectAsStateWithLifecycle()
     val sensitivity by settings.sensitivity.collectAsStateWithLifecycle()
     val feedUrl by settings.feedUrl.collectAsStateWithLifecycle()
+    val osnmaEnabled by settings.osnmaEnabled.collectAsStateWithLifecycle()
+    val osnmaPipeline by GuardStatus.osnma.collectAsStateWithLifecycle()
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
             delay(1_000)
@@ -112,9 +115,9 @@ fun HomeScreen(onPickLocation: () -> Unit) {
             item { NoticeCard(location, report, lastTrusted, onPickLocation) { pinned -> settings.pinManualPoint(pinned.position) } }
         }
         if (running) item { ThreatsCard(risks, location, feed, now) }
-        if (running) item { IntegrityCard(report) }
+        if (running) item { IntegrityCard(report, Texts.osnma(osnmaPipeline, report.osnma, SystemClock.elapsedRealtime())) }
         item { LocationCard(running, location, manual, lastTrusted, now, onPickLocation) { settings.clearManualPoint() } }
-        item { SettingsCard(feedUrl, sensitivity, settings::setFeedUrl, settings::setSensitivity) }
+        item { SettingsCard(feedUrl, sensitivity, osnmaEnabled, settings::setFeedUrl, settings::setSensitivity, settings::setOsnmaEnabled) }
     }
 }
 
@@ -207,7 +210,7 @@ private fun ThreatsCard(risks: List<ZoneRisk>, location: AlertLocation, feed: Fe
 }
 
 @Composable
-private fun IntegrityCard(report: IntegrityReport) {
+private fun IntegrityCard(report: IntegrityReport, osnmaLine: String?) {
     val color = stateColor(report.state)
     Panel(accent = color) {
         Caption("Сигнал GNSS")
@@ -221,6 +224,7 @@ private fun IntegrityCard(report: IntegrityReport) {
             Text("Телефон не віддає AGC: глушіння бачимо лише за втратою сигналу",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        osnmaLine?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         report.bands.filter { it.signals > 0 || it.recentAgcDb != null }.forEach { BandRow(it) }
     }
 }
@@ -273,8 +277,10 @@ private fun LocationCard(
 private fun SettingsCard(
     feedUrl: String,
     sensitivity: Sensitivity,
+    osnmaEnabled: Boolean,
     onFeedUrl: (String) -> Unit,
     onSensitivity: (Sensitivity) -> Unit,
+    onOsnma: (Boolean) -> Unit,
 ) {
     var draft by remember(feedUrl) { mutableStateOf(feedUrl) }
     Panel {
@@ -295,6 +301,14 @@ private fun SettingsCard(
                 FilterChip(selected = option == sensitivity, onClick = { onSensitivity(option) },
                     label = { Text(Texts.sensitivity(option)) })
             }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Перевірка Galileo OSNMA", style = MaterialTheme.typography.bodyMedium)
+                Text("Безперервне відстеження супутників і криптоперевірка навігаційних даних. Більше витрачає батарею.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = osnmaEnabled, onCheckedChange = onOsnma)
         }
     }
 }

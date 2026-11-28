@@ -18,11 +18,13 @@ class SettingsStore(context: Context) {
     )
     private val manualState = MutableStateFlow(readPoint(MANUAL_POINT))
     private val lastTrustedState = MutableStateFlow(readPoint(LAST_TRUSTED_POINT))
+    private val osnmaState = MutableStateFlow(prefs.getBoolean(OSNMA_ENABLED, true))
 
     val feedUrl: StateFlow<String> = feedUrlState.asStateFlow()
     val sensitivity: StateFlow<Sensitivity> = sensitivityState.asStateFlow()
     val manualPoint: StateFlow<PinnedPoint?> = manualState.asStateFlow()
     val lastTrustedPoint: StateFlow<PinnedPoint?> = lastTrustedState.asStateFlow()
+    val osnmaEnabled: StateFlow<Boolean> = osnmaState.asStateFlow()
 
     var agcBaseline: String?
         get() = prefs.getString(AGC_BASELINE, null)
@@ -37,6 +39,11 @@ class SettingsStore(context: Context) {
     fun setSensitivity(sensitivity: Sensitivity) {
         prefs.edit { putString(SENSITIVITY, sensitivity.key) }
         sensitivityState.value = sensitivity
+    }
+
+    fun setOsnmaEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(OSNMA_ENABLED, enabled) }
+        osnmaState.value = enabled
     }
 
     fun pinManualPoint(position: LatLon, wallMs: Long = System.currentTimeMillis()) {
@@ -73,5 +80,6 @@ class SettingsStore(context: Context) {
         const val MANUAL_POINT = "manual_point"
         const val LAST_TRUSTED_POINT = "last_trusted_point"
         const val AGC_BASELINE = "agc_baseline"
+        const val OSNMA_ENABLED = "osnma_enabled"
     }
 }

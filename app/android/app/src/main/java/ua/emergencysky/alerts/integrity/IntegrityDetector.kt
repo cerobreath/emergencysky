@@ -17,6 +17,7 @@ enum class Indicator(val kind: IndicatorKind) {
     POSITION_JUMP(IndicatorKind.SPOOFING),
     NETWORK_MISMATCH(IndicatorKind.SPOOFING),
     MOCK_LOCATION(IndicatorKind.SPOOFING),
+    OSNMA_TAG_FAILURE(IndicatorKind.SPOOFING),
     UNIFORM_CN0(IndicatorKind.SUPPORTING),
     STRONG_CN0(IndicatorKind.SUPPORTING),
 }
@@ -39,6 +40,7 @@ data class IntegrityReport(
     val trustedFix: GnssFix?,
     val bands: List<BandStatus>,
     val agcAvailable: Boolean,
+    val osnma: OsnmaSummary? = null,
 ) {
     val interference: Boolean get() = state == IntegrityState.JAMMED || state == IntegrityState.SPOOFED
 
@@ -94,6 +96,7 @@ class IntegrityDetector(
     private var supportingSinceMs: Long? = null
     private var state = IntegrityState.UNKNOWN
     private var stateSinceMs = 0L
+    private val osnma = OsnmaEvidence()
 
     fun onEpoch(epoch: GnssEpoch): IntegrityReport {
         val now = epoch.elapsedMs
@@ -128,6 +131,11 @@ class IntegrityDetector(
         if (report.state != IntegrityState.OK || disputed) return report
         trustedFix = fix
         return report.copy(trustedFix = fix)
+    }
+
+    fun onOsnma(observation: OsnmaObservation): IntegrityReport {
+        osnma.observe(observation)
+        return evaluate(observation.elapsedMs)
     }
 
     fun onNetworkFix(fix: NetworkFix) {
@@ -259,6 +267,7 @@ class IntegrityDetector(
             if (timeMismatch) add(Indicator.TIME_MISMATCH)
             if (jumpAnchor != null) add(Indicator.POSITION_JUMP)
             if (networkMismatch) add(Indicator.NETWORK_MISMATCH)
+            if (osnma.tagFailuresDominate(now)) add(Indicator.OSNMA_TAG_FAILURE)
             if (uniform) add(Indicator.UNIFORM_CN0)
             if (strong) add(Indicator.STRONG_CN0)
         }
@@ -281,7 +290,7 @@ class IntegrityDetector(
                 baseline.usable(key, t.baselineMinSamples))
         }
         val agcAvailable = lastAgcMs?.let { now - it <= t.dataStaleMs } ?: false
-        return IntegrityReport(state, indicators, stateSinceMs, lastFix, trustedFix, bands, agcAvailable)
+        return IntegrityReport(state, indicators, stateSinceMs, lastFix, trustedFix, bands, agcAvailable, osnma.summary(now))
     }
 }
 

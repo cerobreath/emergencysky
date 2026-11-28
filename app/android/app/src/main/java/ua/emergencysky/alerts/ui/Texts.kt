@@ -6,6 +6,8 @@ import kotlin.math.floor
 import ua.emergencysky.alerts.geo.LatLon
 import ua.emergencysky.alerts.integrity.Indicator
 import ua.emergencysky.alerts.integrity.IntegrityState
+import ua.emergencysky.alerts.integrity.OsnmaSummary
+import ua.emergencysky.alerts.gnss.OsnmaPipeline
 import ua.emergencysky.alerts.location.LocationNotice
 import ua.emergencysky.alerts.location.LocationSource
 import ua.emergencysky.alerts.zones.ClearReason
@@ -33,6 +35,7 @@ object Texts {
         Indicator.MOCK_LOCATION -> "Позицію підставляє інший застосунок"
         Indicator.UNIFORM_CN0 -> "Усі супутники мають однакову силу сигналу"
         Indicator.STRONG_CN0 -> "Неприродно сильні сигнали, від 55 дБ·Гц"
+        Indicator.OSNMA_TAG_FAILURE -> "Galileo OSNMA: криптопідписи навігаційних даних не сходяться"
     }
 
     fun source(source: LocationSource) = when (source) {
@@ -76,6 +79,26 @@ object Texts {
     }
 
     const val CLEAR_BODY = "Офіційну повітряну тривогу це не скасовує."
+
+    fun osnma(pipeline: OsnmaPipeline?, summary: OsnmaSummary?, nowElapsedMs: Long): String? {
+        if (pipeline == null || !pipeline.enabled) return null
+        val prefix = "Galileo OSNMA: "
+        val authenticated = summary?.authenticatedSvns.orEmpty()
+        return prefix + when {
+            pipeline.navigationMessagesSupported == false -> "телефон не віддає навігаційні повідомлення"
+            authenticated.isNotEmpty() -> "автентифіковано " + authenticated.sorted().joinToString { "E%02d".format(Locale.ROOT, it) } +
+                (summary?.lastVerifiedElapsedMs?.let { ", ${secondsAgo(nowElapsedMs - it)}" } ?: "")
+            summary != null && summary.tagsVerified > 0 -> "підписи перевірялись ${summary.lastVerifiedElapsedMs?.let { secondsAgo(nowElapsedMs - it) } ?: ""}".trim()
+            pipeline.pagesFed > 0 -> "збираємо ключі, сторінок I/NAV: ${pipeline.pagesFed}"
+            pipeline.pagesWithoutCheckedTime > 0 -> "чекаємо перевіреного мережевого часу"
+            else -> "чекаємо сторінок I/NAV від Galileo"
+        } + (summary?.let { " · покриття за 30 хв ${it.coveragePercent}%" } ?: "")
+    }
+
+    private fun secondsAgo(ms: Long): String {
+        val seconds = (ms / 1000).coerceAtLeast(0)
+        return if (seconds < 120) "$seconds с тому" else "${seconds / 60} хв тому"
+    }
 
     fun coordinates(position: LatLon) =
         String.format(Locale.ROOT, "%.4f, %.4f", position.latitude, position.longitude)
