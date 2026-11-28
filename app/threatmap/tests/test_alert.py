@@ -63,12 +63,11 @@ def test_ukrainian_template_content_and_order(track, now):
     text = alert_text(track, now=now, user_location="Чернігів, ціль північніше тебе")
     lines = text.splitlines()
     assert lines[0].startswith("🔴 Шахед")
-    assert "летить на Чернігів, ~" in lines[0]
+    assert " на Чернігів, ≈" in lines[0]
     assert "–" in lines[0]
     assert lines[0].endswith("хв. В укриття.")
     assert "північніше тебе" in lines[1]
-    assert "28.11.2026 14:34:56 (Київ)" in lines[2]
-    assert lines[-1] == SOURCE_LINE
+    assert lines[-1] == f"14:34 · {SOURCE_LINE}"
     assert text.warning["time"] == "2026-11-28T12:34:56+00:00"
 
 
@@ -76,13 +75,13 @@ def test_ukrainian_template_content_and_order(track, now):
 def test_unknown_eta_is_explicit(track, speed):
     track.speed = Valued(speed)
     text = alert_text(track)
-    assert "ETA невідомий. В укриття." in text.splitlines()[0]
+    assert "≈? хв. В укриття." in text.splitlines()[0]
 
 
 def test_no_position_does_not_invent_camf(track):
     track.points.clear()
     text = alert_text(track)
-    assert "ETA невідомий" in text
+    assert "≈? хв" in text
     assert text.warning is None
 
 
@@ -92,7 +91,6 @@ def test_template_caption_limit_keeps_source_and_time(track, location):
     assert len(text) <= 1024
     assert len(text.encode("utf-16-le")) // 2 <= 1024
     assert "В укриття." in text.splitlines()[0]
-    assert "(Київ)" in text
     assert text.endswith(SOURCE_LINE)
 
 
@@ -105,7 +103,7 @@ def test_template_caption_limit_keeps_source_and_time(track, location):
 def test_end_template(track, status, closed, reason):
     track.status, track.closed = status, closed
     text = end_text(track)
-    assert text.startswith("✅ Загроза для Чернігова минула: ціль ")
+    assert text.startswith("✅ Загроза Чернігову минула: ціль ")
     assert reason in text
     assert text.endswith(SOURCE_LINE)
     assert len(text.encode("utf-16-le")) // 2 <= 1024

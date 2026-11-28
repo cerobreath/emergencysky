@@ -160,7 +160,7 @@ def make_delivery(track, fake_clock, production=TierPolicy(), challenger=TierPol
         store.save_learning_state("policy", {"production": asdict(production), "challenger": asdict(challenger)})
     sender = RecordingSender()
     queue = DeliveryQueue(RateLimiter(fake_clock, fake_clock.sleep))
-    return TargetedDelivery(users, sender, queue=queue), sender, store
+    return TargetedDelivery(users, sender, queue=queue, online_tiles=False), sender, store
 
 
 def test_shadow_can_alert_when_production_does_not_but_never_sends(track, fake_clock):
@@ -180,10 +180,6 @@ def test_production_sends_when_shadow_declines(track, fake_clock, monkeypatch):
     delivery, sender, store = make_delivery(track, fake_clock, challenger=TierPolicy("challenger", 0.024))
     delivery.users.set_location(1, *project_position(*track.last.latlon, 60, 180))
 
-    async def no_animation(*args):
-        return None
-
-    monkeypatch.setattr(delivery.animations, "get", no_animation)
     delivery.update([track], track.updated_ts)
     asyncio.run(delivery.queue.drain())
     pair = json.loads(store.q("SELECT data FROM learning_shadow")[0]["data"])

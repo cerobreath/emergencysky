@@ -32,12 +32,12 @@ class Window:
 
 def day_window(now: int | None = None) -> Window:
     now = now or int(time.time())
-    return Window(now - 86400, now, "сутки")
+    return Window(now - 86400, now, "добу")
 
 
 def month_window(now: int | None = None) -> Window:
     now = now or int(time.time())
-    return Window(now - 30 * 86400, now, "30 дней")
+    return Window(now - 30 * 86400, now, "30 днів")
 
 
 def cost_report(store: Store, w: Window) -> str:
@@ -61,20 +61,20 @@ def cost_report(store: Store, w: Window) -> str:
         w.start, w.end,
     )
     total = sum((r["usd"] or 0) for r in rows)
-    lines = [f"💸 Расходы за {w.label}: ${total:.3f}"]
+    lines = [f"💸 Витрати за {w.label}: ${total:.3f}"]
     if not rows:
-        lines.append("Вызовов LLM не было.")
+        lines.append("Викликів LLM не було.")
     for r in rows:
         tok_in = (r["iu"] or 0) + (r["ic"] or 0)
         cache = (r["ic"] or 0) / tok_in if tok_in else 0
-        lines.append(f"• {r['task']} · {r['model']}: {r['n']} выз., ${r['usd'] or 0:.3f}, кэш {cache:.0%}, ошибок {r['fails']}")
+        lines.append(f"• {r['task']} · {r['model']}: {r['n']} вик., ${r['usd'] or 0:.3f}, кеш {cache:.0%}, помилок {r['fails']}")
     if by_src:
-        lines.append("По источникам: " + ", ".join(f"{r['source'] or 'тики агента'} ${r['usd'] or 0:.3f}"
+        lines.append("За джерелами: " + ", ".join(f"{r['source'] or 'тіки агента'} ${r['usd'] or 0:.3f}"
                                                    for r in by_src))
     if dropped:
-        lines.append("Отсечено фильтром: " + ", ".join(f"{r['filter_reason']} {r['n']}" for r in dropped))
+        lines.append("Відсічено фільтром: " + ", ".join(f"{r['filter_reason']} {r['n']}" for r in dropped))
     if by_rules:
-        lines.append("Разобрано: " + ", ".join(f"{r['parser'] or '—'} {r['n']}" for r in by_rules))
+        lines.append("Розібрано: " + ", ".join(f"{r['parser'] or '—'} {r['n']}" for r in by_rules))
     return "\n".join(lines)
 
 
@@ -90,12 +90,12 @@ def stats_report(store: Store, w: Window) -> str:
         "SELECT status, SUM(with_warning) warned, COUNT(*) n FROM explosions WHERE ts BETWEEN ? AND ? GROUP BY status",
         w.start, w.end,
     )
-    lines = [f"📊 Работа за {w.label}"]
+    lines = [f"📊 Робота за {w.label}"]
     for r in msgs:
-        lines.append(f"• {r['source']}: {r['n']} сообщ., оставлено {r['kept']}")
-    lines.append(f"Решений по алерту: {dec['n'] or 0}, отправлено алертов: {dec['sent'] or 0}")
+        lines.append(f"• {r['source']}: {r['n']} повідомл., залишено {r['kept']}")
+    lines.append(f"Рішень щодо тривоги: {dec['n'] or 0}, надіслано тривог: {dec['sent'] or 0}")
     if exp:
-        lines.append("Взрывы: " + ", ".join(f"{r['status']} {r['n']} (с предупр. {r['warned']})" for r in exp))
+        lines.append("Вибухи: " + ", ".join(f"{r['status']} {r['n']} (з попередж. {r['warned']})" for r in exp))
     lat = latency_report(store, w)
     if lat:
         lines.append(lat)
@@ -123,13 +123,13 @@ def agent_report(store: Store, w: Window) -> str:
         "SELECT fingerprint, MAX(id) last FROM agent_runs WHERE fingerprint IS NOT NULL AND ts BETWEEN ? AND ? "
         "GROUP BY fingerprint ORDER BY last", w.start, w.end)]
     created = ch.get("create", 0)
-    lines = [f"🤖 Агент: проходов {r['n']} (откатов {r['n'] - (r['ok'] or 0)}, на лимите {r['lim'] or 0}), "
-             f"вызовов на проход {r['calls'] or 0:.1f}, отклонено {r['rej'] or 0}",
-             f"• целей {created}" + (f" ({created * 100 / kept:.0f} на 100 сообщ.)" if kept else "")
-             + f", закрыто по тайм-ауту {ch.get('timeout', 0)}"
-             + (f", кэш {100 * c['hit'] / c['tot']:.0f}%" if c["tot"] else "")]
+    lines = [f"🤖 Агент: проходів {r['n']} (відкатів {r['n'] - (r['ok'] or 0)}, на ліміті {r['lim'] or 0}), "
+             f"викликів на прохід {r['calls'] or 0:.1f}, відхилено {r['rej'] or 0}",
+             f"• цілей {created}" + (f" ({created * 100 / kept:.0f} на 100 повідомл.)" if kept else "")
+             + f", закрито за тайм-аутом {ch.get('timeout', 0)}"
+             + (f", кеш {100 * c['hit'] / c['tot']:.0f}%" if c["tot"] else "")]
     if fps:
-        lines.append("• модель: отпечаток " + " → ".join(fps))
+        lines.append("• модель: відбиток " + " → ".join(fps))
     return "\n".join(lines)
 
 
@@ -186,7 +186,7 @@ def budget_exceeded(store: Store, daily_usd: float, monthly_usd: float, now: int
     d = store.q("SELECT SUM(cost_usd) s FROM llm_calls WHERE ts > ?", now - 86400)[0]["s"] or 0
     m = store.q("SELECT SUM(cost_usd) s FROM llm_calls WHERE ts > ?", now - 30 * 86400)[0]["s"] or 0
     if d > daily_usd:
-        return f"дневной бюджет превышен: ${d:.2f} > ${daily_usd:.2f}"
+        return f"денний бюджет перевищено: ${d:.2f} > ${daily_usd:.2f}"
     if m > monthly_usd:
-        return f"месячный бюджет превышен: ${m:.2f} > ${monthly_usd:.2f}"
+        return f"місячний бюджет перевищено: ${m:.2f} > ${monthly_usd:.2f}"
     return None

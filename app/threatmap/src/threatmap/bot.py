@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 NOT_MODIFIED = "message is not modified"
 
 
-MENU_BUTTONS = {"🗺 Область": "/map", "🏙 Чернигов": "/city", "📊 Статистика": "/stats", "💸 Расходы": "/cost"}
+MENU_BUTTONS = {"🗺 Область": "/map", "🏙 Чернігів": "/city", "📊 Статистика": "/stats", "💸 Витрати": "/cost"}
 ADMIN_CMDS = frozenset({"/cost"})
 
 
@@ -27,7 +27,7 @@ def menu_keyboard(admin: bool = False) -> dict:
     return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
 
 
-MAP_VIEWS = {"auto": "🔁 Авто", "oblast": "🗺 Область", "city": "🏙 Чернигов"}
+MAP_VIEWS = {"auto": "🔁 Авто", "oblast": "🗺 Область", "city": "🏙 Чернігів"}
 GALILEO_PREFIX = "galileo:"
 
 
@@ -142,13 +142,14 @@ class RecordingSender(Sender):
         return True
 
     async def send_photo(self, png, caption="", silent=True, markup=None, chat=None):
-        self.sent.append({"text": caption, "photo": len(png), "silent": silent,
+        self.sent.append({"text": caption, "photo": len(png), "png": png, "silent": silent,
                           "markup": warning_markup(caption, markup), "edits": [], "chat": chat})
         self._record("send_photo", chat, caption)
         return len(self.sent)
 
     async def edit_photo(self, chat_msg_id, png, caption="", markup=None, chat=None):
         self.sent[chat_msg_id - 1]["edits"].append(caption)
+        self.sent[chat_msg_id - 1]["png"] = png
         self.sent[chat_msg_id - 1]["markup"] = warning_markup(caption, markup)
         self._record("edit_photo", chat, caption)
         return True
@@ -406,7 +407,7 @@ class TelegramBot(Sender):
                         out = await out
                 except Exception:
                     log.exception("command %s failed", cmd)
-                    out = f"⚠️ {cmd}: ошибка, подробности в логе" if user.admin else "⚠️ Не получилось, попробуйте ещё раз"
+                    out = f"⚠️ {cmd}: помилка, подробиці в лозі" if user.admin else "⚠️ Не вийшло, спробуйте ще раз"
                 await self._reply(out, user.chat_id)
             if not updates:
                 await asyncio.sleep(1)
@@ -439,7 +440,7 @@ class TelegramBot(Sender):
                 await on_button(data, msg["message_id"], user)
         except Exception:
             log.exception("button %s failed", cq.get("data"))
-            text = "Ошибка, попробуйте ещё раз"
+            text = "Помилка, спробуйте ще раз"
         await self._call("answerCallbackQuery", callback_query_id=cq["id"], text=text)
 
     async def close(self) -> None:

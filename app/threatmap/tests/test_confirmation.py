@@ -75,7 +75,8 @@ def delivery(fake_clock):
     users.join(2)
     users.set_location(2, 50.59, 32.39)
     queue = DeliveryQueue(RateLimiter(fake_clock, fake_clock.sleep))
-    result = TargetedDelivery(users, RecordingSender(), queue=queue, confirmation_runner=confirmation.fake_confirm)
+    result = TargetedDelivery(users, RecordingSender(), queue=queue, confirmation_runner=confirmation.fake_confirm,
+                              online_tiles=False)
     yield result
     store.db.close()
 

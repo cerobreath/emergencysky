@@ -59,12 +59,12 @@ async def _health(pipe: Pipeline, bot: Sender, src: UserbotSource, s: Settings) 
         tier = budget_tier(budget_share(pipe.store, s.budget_daily_usd, s.budget_monthly_usd, now))
         if b and "budget" not in warned:
             warned.add("budget")
-            far = " Дальние от города сообщения ИИ разбирает пачками раз в 2 мин." if pipe.agent is not None else ""
-            await bot.send(f"ℹ️ {b}.{far} Оценка угрозы городу продолжает работать.", silent=True)
+            far = " Далекі від міста повідомлення ШІ розбирає пачками раз на 2 хв." if pipe.agent is not None else ""
+            await bot.send(f"ℹ️ {b}.{far} Оцінка загрози місту працює далі.", silent=True)
         elif tier == 1 and pipe.agent is not None and "economy" not in warned:
             warned.add("economy")
-            await bot.send("ℹ️ Потрачено больше 70% бюджета: дальние от города цели ИИ разбирает экономнее. "
-                           "Угрозу городу экономия не трогает.", silent=True)
+            await bot.send("ℹ️ Витрачено понад 70% бюджету: далекі від міста цілі ШІ розбирає економніше. "
+                           "Загрози місту економія не торкається.", silent=True)
         elif tier == 0:
             warned -= {"budget", "economy"}
         pipe.store.commit()
@@ -72,10 +72,10 @@ async def _health(pipe: Pipeline, bot: Sender, src: UserbotSource, s: Settings) 
 
 MAP_MIN_INTERVAL_S = 60
 RESUME_MAX_GAP_S = 6 * 3600
-MENU = [("map", "Карта области"), ("city", "Карта Чернигова"), ("stats", "Работа за сутки"),
-        ("cost", "Расходы за сутки")]
-WHY_MENU = ("why", "Откуда цель на карте: /why T12")
-AGENT_MENU = [("agentmap", "Карта агента (тест)"), ("why", "Откуда цель на карте агента: /why T12")]
+MENU = [("map", "Карта області"), ("city", "Карта Чернігова"), ("stats", "Робота за добу"),
+        ("cost", "Витрати за добу")]
+WHY_MENU = ("why", "Звідки ціль на карті: /why T12")
+AGENT_MENU = [("agentmap", "Карта агента (тест)"), ("why", "Звідки ціль на карті агента: /why T12")]
 MENU_KEYBOARD_VERSION = 1
 HOUSEKEEPING_S = 60
 MODEL_WATCH_S = 300
@@ -92,13 +92,13 @@ async def _model_watch(pipe: Pipeline, bot: Sender, api_key: str) -> None:
                 continue
             old, new = got
             if old and not drift.marked(pipe.store, new, "model_note"):
-                await bot.send(f"ℹ️ У DeepSeek новая модель (отпечаток {old[:8]} → {new[:8]}), прогоняю эталонные налёты",
+                await bot.send(f"ℹ️ У DeepSeek нова модель (відбиток {old[:8]} → {new[:8]}), проганяю еталонні нальоти",
                                silent=True)
                 drift.mark(pipe.store, new, "model_note")
             report = await drift.replay_and_compare(pipe.store, api_key, new)
             drift.mark(pipe.store, new, "model")
             if old:
-                await bot.send("Эталонные налёты на новой модели:\n" + report, silent=True)
+                await bot.send("Еталонні нальоти на новій моделі:\n" + report, silent=True)
             else:
                 log.info("model baseline %s:\n%s", new, report)
         except Exception:
@@ -335,8 +335,8 @@ async def run_live(s: Settings) -> int:
         users.update(s.bot_chat_id, menu=menu_tag(users.get(s.bot_chat_id)))
 
     async def start(_: str, u: User) -> None:
-        await send_menu(bot, users, menus, u, "Карта угроз Черниговской области. Живая карта придёт сама, когда "
-                        "в области появятся цели.\nМеню — кнопки внизу 👇")
+        await send_menu(bot, users, menus, u, "Карта загроз Чернігівської області. Жива карта прийде сама, коли "
+                        "в області з'являться цілі.\nМеню — кнопки внизу 👇")
         if pipe.tracker.active(int(time.time())):
             await show_map(pipe, bot, users, frames, u, "auto")
 

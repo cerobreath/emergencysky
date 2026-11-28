@@ -31,13 +31,13 @@ class ExplosionEvent:
     def text(self) -> str:
         t = datetime.fromtimestamp(self.ts, KYIV).strftime("%H:%M")
         what = {
-            ExplosionStatus.UNCLEAR: "взрыв в городе",
-            ExplosionStatus.SHOT_DOWN: "сбитие над городом",
-            ExplosionStatus.HIT: "прилёт в городе",
+            ExplosionStatus.UNCLEAR: "вибух у місті",
+            ExplosionStatus.SHOT_DOWN: "збиття над містом",
+            ExplosionStatus.HIT: "влучання в місті",
         }[self.status]
         if self.status != ExplosionStatus.UNCLEAR and self.hedged:
             what += " (попередньо)"
-        tail = "" if self.with_warning else " · без предупреждения"
+        tail = "" if self.with_warning else " · без попередження"
         return f"💥 {t} — {what}{tail}"
 
 

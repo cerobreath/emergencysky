@@ -2,66 +2,34 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import io
 import json
 import math
 import time
 
 import h3
-from PIL import Image, ImageDraw, ImageFont
 
 from .alert import address_alert_text, address_end_text
-from .animation import AnimationCache
 from .bot import TelegramBot
 from .confirmation import ConfirmationJobs
 from .delivery import DeliveryQueue
 from .models import TargetStatus
 from .learning.online import record_shadow
 from .learning.policy import policies
+from .maprender import render
 from .risk import PRIOR_ORDER, RiskModel, in_quiet_hours
 from .warning import ellipse_polygon
 
 
-def warning_map(track, subscriber, ellipse):
-    polygon = ellipse_polygon(ellipse, 64)
-    coordinates = [*polygon, [subscriber.latitude, subscriber.longitude], list(track.last.latlon)]
-    lat0 = ellipse["latitude_deg"]
-    points = [(lon * math.cos(math.radians(lat0)), lat) for lat, lon in coordinates]
-    left, right = min(x for x, _ in points), max(x for x, _ in points)
-    bottom, top = min(y for _, y in points), max(y for _, y in points)
-    scale = min(560 / max(right - left, 1e-6), 350 / max(top - bottom, 1e-6))
-
-    def project(point):
-        lat, lon = point
-        return (320 + (lon * math.cos(math.radians(lat0)) - (left + right) / 2) * scale,
-                245 - (lat - (bottom + top) / 2) * scale)
-
-    image = Image.new("RGB", (640, 480), "#edf1ed")
-    draw = ImageDraw.Draw(image)
-    try:
-        font = ImageFont.truetype("DejaVuSans.ttf", 16)
-    except OSError:
-        font = ImageFont.load_default(size=16)
-    for offset in range(40, 640, 40):
-        draw.line((offset, 60, offset, 430), fill="#dce1dc")
-    for offset in range(70, 430, 40):
-        draw.line((30, offset, 610, offset), fill="#dce1dc")
-    draw.polygon([project(point) for point in polygon], fill="#efc0b9", outline="#b32a23", width=3)
-    for point, colour, label in ((track.last.latlon, "#b32a23", "Ціль"),
-                                  ((subscriber.latitude, subscriber.longitude), "#175aaf", "Ти")):
-        x, y = project(point)
-        draw.ellipse((x - 6, y - 6, x + 6, y + 6), fill=colour, outline="white", width=2)
-        draw.text((x + 10, y - 10), label, fill=colour, font=font)
-    draw.text((24, 18), "Розрахункова зона загрози · схема", fill="#202c30", font=font)
-    draw.text((580, 55), "Пн ↑", fill="#202c30", font=font)
-    draw.text((24, 448), "Синій — твоє місце. Червоний — зона на 15 хв.", fill="#202c30", font=font)
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return buffer.getvalue()
+def warning_map(track, subscriber, ellipse, now: int, online_tiles: bool = True) -> bytes:
+    zone = [tuple(point) for point in ellipse_polygon(ellipse, 96)]
+    return render([track], now, {track.id}, recipient=(subscriber.latitude, subscriber.longitude), zone=zone,
+                  online_tiles=online_tiles)
 
 
 class TargetedDelivery:
-    def __init__(self, users, sender, model=None, queue=None, now=None, confirmation_runner=None):
+    def __init__(self, users, sender, model=None, queue=None, now=None, confirmation_runner=None,
+                 online_tiles: bool = True):
+        self.online_tiles = online_tiles
         self.users, self.store, self.sender = users, users.store, sender
         self.model = model or RiskModel(store=self.store)
         self.queue = queue or DeliveryQueue(
@@ -70,7 +38,6 @@ class TargetedDelivery:
         )
         self.now = now
         self.confirmations = ConfirmationJobs(self, confirmation_runner)
-        self.animations = AnimationCache()
 
     def last_warning(self, now: int) -> tuple[int, int] | None:
         rows = self.store.q(
@@ -160,22 +127,12 @@ class TargetedDelivery:
             message_id = state["message_id"] if success else None
         else:
             text = address_alert_text(track, risk, ellipse, timestamp, revision)
-            animation = await self.animations.get(track, subscriber, ellipse, now)
-            if animation is not None:
-                if state:
-                    success = await self.sender.edit_animation(state["message_id"], animation, caption=text,
-                                                               chat=subscriber.chat_id)
-                    message_id = state["message_id"] if success else None
-                else:
-                    message_id = await self.sender.send_animation(animation, caption=text, silent=False,
-                                                                  chat=subscriber.chat_id)
+            png = await asyncio.to_thread(warning_map, track, subscriber, ellipse, timestamp, self.online_tiles)
+            if state:
+                success = await self.sender.edit_photo(state["message_id"], png, caption=text, chat=subscriber.chat_id)
+                message_id = state["message_id"] if success else None
             else:
-                png = await asyncio.to_thread(warning_map, track, subscriber, ellipse)
-                if state:
-                    success = await self.sender.edit_photo(state["message_id"], png, caption=text, chat=subscriber.chat_id)
-                    message_id = state["message_id"] if success else None
-                else:
-                    message_id = await self.sender.send_photo(png, caption=text, silent=False, chat=subscriber.chat_id)
+                message_id = await self.sender.send_photo(png, caption=text, silent=False, chat=subscriber.chat_id)
         if message_id is not None:
             self.store.save_delivery(subscriber.chat_id, track.id, message_id, revision, bool(reason), fingerprint, timestamp)
 

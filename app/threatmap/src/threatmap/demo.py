@@ -129,12 +129,13 @@ def cmd_demo(options) -> int:
     try:
         result = asyncio.run(run())
         if isinstance(result.sender, RecordingSender):
-            animation = next((message["animation"] for message in result.sender.sent if "animation" in message), None)
-            if animation is not None:
-                output = ROOT / "var/demo-alert.mp4"
+            png = next((message["png"] for message in reversed(result.sender.sent)
+                        if message.get("chat") is not None and "png" in message), None)
+            if png is not None:
+                output = ROOT / "var/demo-alert.png"
                 output.parent.mkdir(parents=True, exist_ok=True)
-                output.write_bytes(animation)
-                print(f"Demo animation: {output} ({len(animation):,} bytes).")
+                output.write_bytes(png)
+                print(f"Demo warning map: {output} ({len(png):,} bytes).")
         deliveries = store.q("SELECT COUNT(*) AS n, COALESCE(SUM(revision - 1), 0) AS edits FROM subscriber_deliveries")[0]
         for event in result.confirmations:
             print(f"[confirmation event]\n{json.dumps(event, ensure_ascii=False)}")

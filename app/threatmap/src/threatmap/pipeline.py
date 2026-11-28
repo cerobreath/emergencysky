@@ -188,7 +188,7 @@ class Pipeline:
             ev = None
         if ev is not None:
             self._save_explosion(ev)
-        if ev is not None and self.delivery is None:
+        if ev is not None:
             text = ev.text()
             if ev.id in self.explosion_msgs:
                 await self.sender.edit(self.explosion_msgs[ev.id], text)
@@ -359,7 +359,7 @@ class Pipeline:
                 self.store.save_sent(ts, "alert", t.id, chat_id, d.text or "")
         for ev in c.explosions:
             self._save_explosion(ev)
-            if age > STALE_EXPLOSION_S or self.delivery is not None:
+            if age > STALE_EXPLOSION_S:
                 continue
             text = ev.text()
             if ev.id in self.explosion_msgs:
@@ -445,9 +445,9 @@ class Pipeline:
 
         now = now or time.time()
         if self.llm_fail_since and self.llm_fail_streak >= 2:
-            return f"ИИ не отвечает с {datetime.fromtimestamp(self.llm_fail_since, KYIV):%H:%M}"
+            return f"ШІ не відповідає з {datetime.fromtimestamp(self.llm_fail_since, KYIV):%H:%M}"
         if self.backlog_since and now - self.backlog_since > BACKLOG_WARN_S:
-            return f"разбор отстаёт на {max(1, round((now - self.backlog_since) / 60))} мин"
+            return f"розбір відстає на {max(1, round((now - self.backlog_since) / 60))} хв"
         return None
 
     def map_moving(self, now: int) -> bool:

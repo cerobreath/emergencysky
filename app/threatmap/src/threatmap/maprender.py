@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
-from .alert import type_short_ru
+from .alert import type_short
 from .config import CITY_LATLON, NEAR_RING_KM
 from .gazetteer import default_gazetteer
 from .geo import ORIGINS, bearing_deg, dist_to_city_km, haversine_km
@@ -28,13 +28,13 @@ SAME_SPOT_KM = 3
 def stacks(tracks: list[Track], threat_ids: set[int], tax: Taxonomy) -> list[list[Track]]:
     groups: list[list[Track]] = []
     for t in sorted(tracks, key=lambda t: -t.updated_ts):
-        key = (type_short_ru(t, tax), t.id in threat_ids, t.status == TargetStatus.LOST)
+        key = (type_short(t, tax), t.id in threat_ids, t.status == TargetStatus.LOST)
         if t.route:
             groups.append([t])
             continue
         for g in groups:
             r = g[0]
-            if r.route or (type_short_ru(r, tax), r.id in threat_ids, r.status == TargetStatus.LOST) != key:
+            if r.route or (type_short(r, tax), r.id in threat_ids, r.status == TargetStatus.LOST) != key:
                 continue
             if (t.last and r.last and haversine_km(t.last.latlon, r.last.latlon) < SAME_SPOT_KM
                     or not t.last and not r.last and (t.area or "") == (r.area or "")):
@@ -124,6 +124,19 @@ def city_view(tracks: list[Track], threat_ids: set[int], now: int, ests: dict | 
                     lats.append(lat)
                     lons.append(lon)
     return _fit(min(lons), max(lons), min(lats), max(lats), "city", max_zoom=11.5)
+
+
+def recipient_view(tracks: list[Track], now: int, ests: dict, recipient: tuple[float, float] | None,
+                   zone: list[tuple[float, float]]) -> Viewport:
+    center = recipient or (zone[0] if zone else CITY_LATLON)
+    spots = [(center[0] - 0.14, center[1] - 0.22), (center[0] + 0.14, center[1] + 0.22)]
+    for t in tracks:
+        spots += [p.latlon for p in t.points if now - p.ts <= TAIL_S]
+        if t.id in ests:
+            spots.append((ests[t.id].lat, ests[t.id].lon))
+    lats, lons = [lat for lat, _ in spots], [lon for _, lon in spots]
+    vp = _fit(min(lons), max(lons), min(lats), max(lats), "city", max_zoom=11.5)
+    return vp if vp.zoom >= OBLAST_VIEW.zoom + 0.8 else Viewport(vp.lon, vp.lat, vp.zoom, "oblast")
 
 
 class Proj:
@@ -416,6 +429,32 @@ def _dotted_circle(img: Image.Image, c, r: float, color, dot_r: float, step: flo
     _paste_mask(img, mask, (ox, oy), color)
 
 
+def _dotted_polygon(img: Image.Image, pts: list[tuple[float, float]], color, dot_r: float, step: float,
+                    fill_alpha: int = 0, alpha: int = 200) -> None:
+    mask = Image.new("L", img.size, 0)
+    md = ImageDraw.Draw(mask)
+    if fill_alpha:
+        md.polygon(pts, fill=fill_alpha)
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / step))
+        for i in range(n):
+            x, y = a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n
+            if -dot_r <= x <= img.width + dot_r and -dot_r <= y <= img.height + dot_r:
+                md.ellipse([x - dot_r, y - dot_r, x + dot_r, y + dot_r], fill=alpha)
+    _paste_mask(img, mask, (0, 0), color)
+
+
+RECIPIENT_C = (32, 224, 242)
+
+
+def _recipient_mark(img: Image.Image, placer: "Placer", x: float, y: float) -> None:
+    _dot(img, x, y, 13 * SS, RECIPIENT_C)
+    d = ImageDraw.Draw(img)
+    d.ellipse([x - 13 * SS, y - 13 * SS, x + 13 * SS, y + 13 * SS], outline=WHITE, width=4 * SS)
+    placer.reserve((x - 18 * SS, y - 18 * SS, x + 18 * SS, y + 18 * SS))
+    _place_pill(d, placer, x, y, "Ти", tuple(int(c * 0.22) for c in RECIPIENT_C), RECIPIENT_C)
+
+
 def _text(d, xy, text, size, fill, bold=False, anchor="lm"):
     d.text(xy, text, fill=fill, font=_font(size, bold), anchor=anchor, stroke_width=4 * SS, stroke_fill=BG)
 
@@ -476,7 +515,7 @@ def _place_text(d, placer: Placer, x, y, text, size, fill, bold=False) -> bool:
     return False
 
 
-def _place_ru(name: str | None) -> str:
+def _place_name(name: str | None) -> str:
     if not name:
         return "?"
     for p in default_gazetteer().by_name.get(name.lower(), []):
@@ -531,7 +570,8 @@ def _threat_ring(img: Image.Image, pts: list[tuple[float, float]], r: float) -> 
 
 def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, view: str = "auto",
            tax: Taxonomy | None = None, online_tiles: bool = True, degraded: str | None = None,
-           city_alarm: bool = False) -> bytes:
+           city_alarm: bool = False, recipient: tuple[float, float] | None = None,
+           zone: list[tuple[float, float]] | None = None) -> bytes:
     tax = tax or default_taxonomy()
     threat_ids = threat_ids or set()
     alive = [t for t in tracks if not t.closed]
@@ -543,7 +583,10 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
         view = "city" if (near or city_alarm) else "oblast"
     gaz = default_gazetteer()
     ests: dict[int, Estimate] = {t.id: e for t in live if (e := estimate(t, now, tax, gaz))}
-    vp = city_view(live + streams, threat_ids, now, ests) if view == "city" else OBLAST_VIEW
+    if recipient or zone:
+        vp = recipient_view(live, now, ests, recipient, zone or [])
+    else:
+        vp = city_view(live + streams, threat_ids, now, ests) if view == "city" else OBLAST_VIEW
     pr = Proj(vp)
 
     base = basemap(vp.lon, vp.lat, vp.zoom + math.log2(SS), W * SS, (H + TOP) * SS, online=online_tiles)
@@ -567,10 +610,12 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
             b = math.radians(brg)
             q = (exit_pt[0] + 9 * math.cos(b) / 111.32, exit_pt[1] + 9 * math.sin(b) / (111.32 * math.cos(math.radians(exit_pt[0]))))
             _text(d, pr(*q), "?", 40, ORIGIN_GRAY, True, "mm")
-            side_pills.append((2, *pr(*exit_pt), f"{what} · со стороны {ORIGIN_RU[origin]}", ORIGIN_GRAY))
+            side_pills.append((2, *pr(*exit_pt), f"{what} · з боку {ORIGIN_FROM[origin]}", ORIGIN_GRAY))
     cx, cy = pr(*CITY_LATLON)
     _dotted_circle(img, (cx, cy), pr.km(NEAR_RING_KM), (255, 110, 130), 2.6 * SS, 15 * SS, fill_alpha=14,
                    alpha=170)
+    if zone:
+        _dotted_polygon(img, [pr(lat, lon) for lat, lon in zone], RED, 3.2 * SS, 14 * SS, fill_alpha=46, alpha=230)
     placer = Placer()
     pills: list[tuple[int, float, float, str, tuple]] = []
     icons = []
@@ -597,7 +642,7 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
         if ringed:
             rings.append(([spots[i][:2] for i in sorted(ringed)], stream_r))
         n = f" ~{t.count}" if t.count else ""
-        label = f"{type_short_ru(t, tax)}{n} · {_place_ru(t.route[0][2])} → {_place_ru(t.route[-1][2])}"
+        label = f"{type_short(t, tax)}{n} · {_place_name(t.route[0][2])} → {_place_name(t.route[-1][2])}"
         pills.append((0 if t.id in threat_ids else 1, [_along(curve, f)[:2] for f in (0.5, 0.35, 0.65, 0.2, 0.8)],
                       None, label, RED if t.id in threat_ids else col))
 
@@ -627,7 +672,7 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
         t, n = g[0], headcount(g)
         times = f"×{n} " if n > 1 else ""
         seen = datetime.fromtimestamp(t.last.ts, KYIV).strftime("%H:%M")
-        label = f"{type_short_ru(t, tax)} {times}· {_place_ru(t.last.place)} · {seen}"
+        label = f"{type_short(t, tax)} {times}· {_place_name(t.last.place)} · {seen}"
         pills.append((0 if t.id in threat_ids else 1, head[0], head[1], label, RED if t.id in threat_ids else col))
 
     for pts, r in rings:
@@ -642,17 +687,20 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
     gap = 26 * SS
     spots = [((cx, cy + gap), "mt"), ((cx, cy - gap), "mb"), ((cx + gap, cy), "lm"), ((cx - gap, cy), "rm")]
     for xy, anc in spots:
-        l, t_, r_, b_ = d.textbbox(xy, "Чернигов", font=_font(city_size, True), anchor=anc)
+        l, t_, r_, b_ = d.textbbox(xy, "Чернігів", font=_font(city_size, True), anchor=anc)
         rect = (l - 6 * SS, t_ - 4 * SS, r_ + 6 * SS, b_ + 6 * SS)
         if placer.free(rect):
             break
     else:
         xy, anc = spots[0]
-        l, t_, r_, b_ = d.textbbox(xy, "Чернигов", font=_font(city_size, True), anchor=anc)
+        l, t_, r_, b_ = d.textbbox(xy, "Чернігів", font=_font(city_size, True), anchor=anc)
         rect = (l - 6 * SS, t_ - 4 * SS, r_ + 6 * SS, b_ + 6 * SS)
     placer.reserve(rect)
     placer.reserve((cx - 16 * SS, cy - 16 * SS, cx + 16 * SS, cy + 16 * SS))
-    _text(d, xy, "Чернигов", city_size, WHITE, True, anc)
+    _text(d, xy, "Чернігів", city_size, WHITE, True, anc)
+    if recipient:
+        _recipient_mark(img, placer, *pr(*recipient))
+        d = ImageDraw.Draw(img)
 
     for prio, hx, hy, text, col in sorted(pills + side_pills, key=lambda p: p[0]):
         if vp.name == "city" and prio > 0:
@@ -667,12 +715,14 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
         _place_text(d, placer, x, y, name, 26 if vp.name == "oblast" else 28, LABEL)
 
     when = header_time(alive, now)
-    if threatened:
-        status, dot = "Угроза Чернигову", _THREAT_C
+    if recipient:
+        status, dot = "Загроза для твого місця", _THREAT_C
+    elif threatened:
+        status, dot = "Загроза Чернігову", _THREAT_C
     elif degraded:
         status, dot = f"⚠ {degraded}", _WARN_C
     else:
-        status, dot = (f"Городу угрозы нет · целей {headcount(alive)}" if alive else "Целей нет"), _OK_C
+        status, dot = (f"Місту загрози немає · цілей {headcount(alive)}" if alive else "Цілей немає"), _OK_C
     _header(img, when, status, dot)
     d = ImageDraw.Draw(img)
     d.text((W * SS - 16 * SS, H * SS - 14 * SS), ATTRIBUTION, fill=(120, 130, 150), font=_font(16), anchor="rb")
@@ -704,7 +754,7 @@ def _dot(img: Image.Image, x: float, y: float, r: float, color) -> None:
 def header_time(alive: list[Track], now: int) -> str:
     newest = max((t.updated_ts for t in alive), default=None)
     if newest:
-        return f"инфо от {datetime.fromtimestamp(newest, KYIV):%H:%M}"
+        return f"інфо від {datetime.fromtimestamp(newest, KYIV):%H:%M}"
     return datetime.fromtimestamp(now, KYIV).strftime("%H:%M")
 
 
@@ -725,7 +775,7 @@ def _header(img: Image.Image, when: str, status: str, dot) -> None:
     d.text((W * SS - 24 * SS - w / 2, y0 + h / 2), when, fill=LABEL, font=tf, anchor="mm")
 
 
-ORIGIN_RU = {"bryansk": "Брянской", "kursk": "Курской", "sumy": "Сумщины", "belarus": "Беларуси", "kyiv": "Киевщины"}
+ORIGIN_FROM = {"bryansk": "Брянщини", "kursk": "Курщини", "sumy": "Сумщини", "belarus": "Білорусі", "kyiv": "Київщини"}
 ORIGIN_GRAY = (205, 211, 223)
 ORIGIN_EDGE_KM = 45
 
@@ -775,45 +825,45 @@ def _from_side(tracks: list[Track], tax: Taxonomy) -> dict[str, str]:
     by: dict[str, dict[str, int]] = {}
     for t in tracks:
         if not t.last and not t.route and not t.closed and t.origin in ORIGINS:
-            k = type_short_ru(t, tax)
+            k = type_short(t, tax)
             by.setdefault(t.origin, {})[k] = by.get(t.origin, {}).get(k, 0) + (t.count or 1)
     return {o: ", ".join(f"{k} ×{n}" if n > 1 else k for k, n in kinds.items()) for o, kinds in by.items()}
 
 
-def _speed_ru(t: Track) -> str:
+def _speed_text(t: Track) -> str:
     if t.speed.known:
-        return f"≈{int(t.speed.value)} км/ч"
+        return f"≈{int(t.speed.value)} км/год"
     if isinstance(t.speed_stated.value, (int, float)):
-        return f"{int(t.speed_stated.value)} км/ч"
-    return "? км/ч"
+        return f"{int(t.speed_stated.value)} км/год"
+    return "? км/год"
 
 
 def caption(tracks: list[Track], now: int, threat_ids: set[int], tax: Taxonomy | None = None,
             degraded: str | None = None, city_alarm: dict | None = None) -> str:
     tax = tax or default_taxonomy()
-    lines = [f"⚠️ {degraded} — карта может быть неполной"] if degraded else []
+    lines = [f"⚠️ {degraded} — карта може бути неповною"] if degraded else []
     if city_alarm:
         when = datetime.fromtimestamp(city_alarm["ts"], KYIV).strftime("%H:%M")
-        lines.append(f"🔴 Угроза Чернигову без места цели ({city_alarm.get('source') or '?'}, {when})")
+        lines.append(f"🔴 Загроза Чернігову без місця цілі ({city_alarm.get('source') or '?'}, {when})")
     live = [t for t in tracks if not t.closed]
     for g in sorted(stacks(live, threat_ids, tax), key=lambda g: (g[0].id not in threat_ids, -g[0].updated_ts)):
         t, n = g[0], headcount(g)
         mark = "🔴" if t.id in threat_ids else ("🟣" if t.status == TargetStatus.LOST else "🟠")
-        sp = _speed_ru(t)
-        lost = f" · не фиксируется {round((now - t.lost_since) / 60)} мин" if t.lost_since else ""
+        sp = _speed_text(t)
+        lost = f" · не фіксується {round((now - t.lost_since) / 60)} хв" if t.lost_since else ""
         est = estimate(t, now, tax, default_gazetteer())
         if t.route:
-            where = "поток " + " → ".join(_place_ru(r[2]) for r in t.route)
-            sp = "? км/ч"
+            where = "потік " + " → ".join(_place_name(r[2]) for r in t.route)
+            sp = "? км/год"
         elif t.last and est:
-            where = f"{_place_ru(t.last.place)} {round(est.age_min)} мин назад, сейчас ≈{round(est.km)} км дальше"
+            where = f"{_place_name(t.last.place)} {round(est.age_min)} хв тому, зараз ≈{round(est.km)} км далі"
         elif t.last:
-            where = _place_ru(t.last.place)
+            where = _place_name(t.last.place)
         elif t.origin in ORIGINS:
-            where = f"со стороны {ORIGIN_RU[t.origin]}, место ?"
+            where = f"з боку {ORIGIN_FROM[t.origin]}, місце ?"
         else:
-            where = f"{t.area or 'место ?'} (без точки)"
-        sp = "" if ((not t.last or t.route) and sp == "? км/ч") else f" · {sp}"
+            where = f"{t.area or 'місце ?'} (без точки)"
+        sp = "" if ((not t.last or t.route) and sp == "? км/год") else f" · {sp}"
         many = (f" ~{n}" if t.route else f" ×{n}") if n > 1 else ""
-        lines.append(f"{mark} {type_short_ru(t, tax)}{many} · {where}{sp}{lost}")
-    return "\n".join(lines[:12]) or "Активных целей нет"
+        lines.append(f"{mark} {type_short(t, tax)}{many} · {where}{sp}{lost}")
+    return "\n".join(lines[:12]) or "Активних цілей немає"

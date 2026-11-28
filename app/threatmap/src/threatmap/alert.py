@@ -14,14 +14,14 @@ from .warning import WarningText, eta_range_minutes, warning_event
 KYIV = ZoneInfo("Europe/Kyiv")
 SOURCE_LINE = "за даними моніторингових каналів; не замінює офіційну тривогу"
 
-_SHORT_RU_ID = {
-    "jet_shahed": "Реактивный", "geran3": "Реактивный (Г-3)", "geran4": "Реактивный (Г-4)", "geran5": "Герань-5",
-    "shahed": "Шахед", "banderol": "Бандероль", "kab": "КАБ", "gerbera": "Гербера", "parodiya": "Имитатор",
+_SHORT_ID = {
+    "jet_shahed": "Реактивний", "geran3": "Реактивний (Г-3)", "geran4": "Реактивний (Г-4)", "geran5": "Герань-5",
+    "shahed": "Шахед", "banderol": "Бандероль", "kab": "КАБ", "gerbera": "Гербера", "parodiya": "Імітатор",
 }
-_SHORT_RU_CLS = {
-    "strike_uav_piston": "Шахед", "strike_uav_jet": "Реактивный", "light_cruise_missile": "Бандероль",
-    "ballistic": "Баллистика", "cruise_missile": "Крылатая ракета", "guided_bomb": "КАБ", "decoy": "Имитатор",
-    "recon_uav": "Разведчик", "loitering_munition": "Ланцет",
+_SHORT_CLS = {
+    "strike_uav_piston": "Шахед", "strike_uav_jet": "Реактивний", "light_cruise_missile": "Бандероль",
+    "ballistic": "Балістика", "cruise_missile": "Крилата ракета", "guided_bomb": "КАБ", "decoy": "Імітатор",
+    "recon_uav": "Розвідник", "loitering_munition": "Ланцет",
 }
 
 
@@ -47,23 +47,13 @@ class Decision:
     text: str | None = None
 
 
-def type_short_ru(track: Track, tax: Taxonomy) -> str:
-    ids = track.type_candidates
-    if not ids:
-        return "?"
+def type_short(track: Track, tax: Taxonomy) -> str:
     names = []
-    for i in ids:
-        n = _SHORT_RU_ID.get(i) or _SHORT_RU_CLS.get(tax.cls(i) or "", None)
-        if n and n not in names:
-            names.append(n)
-    if not names:
-        return "?"
-    return " или ".join(names[:2])
-
-
-def type_short_uk(track: Track, tax: Taxonomy) -> str:
-    names = list(dict.fromkeys(tax.types[type_id].name_uk for type_id in track.type_candidates if type_id in tax.types))
-    return " або ".join(names[:2]) if names else "Повітряна ціль"
+    for type_id in track.type_candidates:
+        name = _SHORT_ID.get(type_id) or _SHORT_CLS.get(tax.cls(type_id) or "")
+        if name and name not in names:
+            names.append(name)
+    return " або ".join(names[:2]) or "?"
 
 
 def _caption(lines: list[str]) -> str:
@@ -73,17 +63,22 @@ def _caption(lines: list[str]) -> str:
     return body + "\n" + tail
 
 
+def _issued(timestamp: int) -> str:
+    return f"{datetime.fromtimestamp(timestamp, KYIV):%H:%M} · {SOURCE_LINE}"
+
+
+def _eta_text(eta) -> str:
+    return f"≈{eta[0]}–{eta[1]} хв" if eta else "≈? хв"
+
+
 def alert_text(track: Track, tax: Taxonomy | None = None, *, now: int | None = None,
                user_location: str | None = None, revision: int = 1) -> str:
     tax = tax or default_taxonomy()
     timestamp = track.updated_ts if now is None else now
-    eta = eta_range_minutes(track)
-    eta_s = f"~{eta[0]}–{eta[1]} хв" if eta else "ETA невідомий"
-    lines = [f"🔴 {type_short_uk(track, tax)} летить на Чернігів, {eta_s}. В укриття."]
+    lines = [f"🔴 {type_short(track, tax)} на Чернігів, {_eta_text(eta_range_minutes(track))}. В укриття."]
     if user_location:
-        location = " ".join(user_location.split())
-        lines.append(f"Розташування відносно тебе: {location[:500]}")
-    lines.extend([f"Видано: {datetime.fromtimestamp(timestamp, KYIV):%d.%m.%Y %H:%M:%S} (Київ)", SOURCE_LINE])
+        lines.append(f"📍 {' '.join(user_location.split())[:500]}")
+    lines.extend(["", _issued(timestamp)])
     event = warning_event(track, revision=revision, now=timestamp) if track.last else None
     return WarningText(_caption(lines), event)
 
@@ -97,36 +92,28 @@ def end_text(track: Track, reason: str | None = None, *, now: int | None = None)
     if reason is None:
         raise ValueError("an end message requires a closed/lost track or an explicit reason")
     timestamp = track.updated_ts if now is None else now
-    return _caption([
-        f"✅ Загроза для Чернігова минула: ціль {' '.join(reason.split())[:500]}.",
-        f"Видано: {datetime.fromtimestamp(timestamp, KYIV):%d.%m.%Y %H:%M:%S} (Київ)", SOURCE_LINE,
-    ])
+    return _caption([f"✅ Загроза Чернігову минула: ціль {' '.join(reason.split())[:500]}.", "", _issued(timestamp)])
 
 
 def address_alert_text(track: Track, risk, ellipse: dict, now: int, revision: int) -> WarningText:
     import math
 
     eta = [math.floor(risk.eta_minutes[0]), math.ceil(risk.eta_minutes[1])] if risk.eta_minutes else None
-    eta_text = f"~{eta[0]}–{eta[1]} хв" if eta else "ETA невідомий"
     tier = {"high": "високий", "elevated": "підвищений", "low": "низький"}[risk.prior_tier]
-    lines = [f"🔴 {type_short_uk(track, default_taxonomy())} летить у твій бік, {eta_text}. В укриття.",
-             "Ти в розрахунковій зоні загрози для обраного місця.",
-             f"Історичний ризик місцевості: {tier}."]
+    facts = ["ти в зоні загрози", f"ризик місцевості {tier}"]
     if risk.people_in_zone is not None:
         people = int(math.floor(risk.people_in_zone / 100 + 0.5)) * 100
-        lines.append(f"≈{people:,} людей у зоні".replace(",", " "))
-    lines.extend([f"Видано: {datetime.fromtimestamp(now, KYIV):%d.%m.%Y %H:%M:%S} (Київ)", SOURCE_LINE])
+        facts.append(f"≈{people:,} людей у зоні".replace(",", " "))
+    lines = [f"🔴 {type_short(track, default_taxonomy())} у твій бік, {_eta_text(eta)}. В укриття.",
+             " · ".join(facts), _issued(now)]
     event = warning_event(track, revision=revision, now=now, msg_type="Alert" if revision == 1 else "Update",
                           ellipse=ellipse, eta=eta, area_description="Розрахункова зона загрози для обраного місця")
     return WarningText(_caption(lines), event)
 
 
 def address_end_text(track: Track, now: int, reason: str) -> str:
-    return _caption([
-        f"✅ Оновлення загрози для обраного місця: {reason}.",
-        "Це не скасування офіційної повітряної тривоги.",
-        f"Видано: {datetime.fromtimestamp(now, KYIV):%d.%m.%Y %H:%M:%S} (Київ)", SOURCE_LINE,
-    ])
+    return _caption([f"✅ Відбій для твого місця: {reason}.", "Офіційну повітряну тривогу це не скасовує.",
+                     _issued(now)])
 
 
 class AlertEngine:

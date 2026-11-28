@@ -45,7 +45,7 @@ def test_missing_population_file_omits_line_without_falling_back_to_prior(track,
 def test_population_line_uses_space_grouping_and_hundreds(track, people, formatted):
     risk = AddressRisk(True, (1, 2), "high", True, people)
     text = address_alert_text(track, risk, default_risk_model().ellipse(track), track.updated_ts, 1)
-    assert formatted in text.splitlines()
+    assert formatted in text.splitlines()[1].split(" · ")
 
 
 def test_population_precomputation_sums_counts_preserves_edges_and_ignores_nodata(tmp_path):

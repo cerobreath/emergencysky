@@ -1,12 +1,10 @@
 import asyncio
 import sqlite3
-import time
 
 import h3
 import pytest
 
 from threatmap.bot import RecordingSender
-from threatmap import animation
 from threatmap.delivery import DeliveryQueue, RateLimiter
 from threatmap.models import TargetStatus
 from threatmap.store import MIGRATIONS, SCHEMA, SCHEMA_VERSION, Store
@@ -29,10 +27,10 @@ def subscribers(track):
 def make_delivery(users, clock, sender=None):
     sender = sender or RecordingSender()
     queue = DeliveryQueue(RateLimiter(clock, clock.sleep))
-    return TargetedDelivery(users, sender, queue=queue), sender
+    return TargetedDelivery(users, sender, queue=queue, online_tiles=False), sender
 
 
-def test_first_alert_loud_then_edit_same_animation_and_end_caption(track, subscribers, fake_clock):
+def test_first_alert_loud_then_edit_same_map_and_end_caption(track, subscribers, fake_clock):
     delivery, sender = make_delivery(subscribers, fake_clock)
 
     async def run():
@@ -54,11 +52,11 @@ def test_first_alert_loud_then_edit_same_animation_and_end_caption(track, subscr
     message = sender.sent[0]
     assert message["chat"] == 1
     assert message["silent"] is False
-    assert message["animation"]
+    assert message["png"].startswith(b"\x89PNG")
     assert len(message["edits"]) == 2
     assert message["text"].warning["data"]["revision"] == 1
     assert message["edits"][0].warning["data"]["revision"] == 2
-    assert "не скасування офіційної" in message["edits"][1]
+    assert "не скасовує" in message["edits"][1]
     state = subscribers.store.delivery(1, track.id)
     assert (state["message_id"], state["revision"], state["ended"]) == (1, 3, 1)
     assert subscribers.get(1).last_alert_ts == track.created_ts + 60
@@ -96,21 +94,10 @@ def test_pending_first_alert_is_cancelled_if_track_ends(track, subscribers, fake
     assert sender.sent == []
 
 
-@pytest.mark.parametrize("failure", ["encoder", "timeout"])
-def test_png_fallback_sends_and_edits_when_animation_fails(failure, track, subscribers, fake_clock, monkeypatch):
+def test_warning_is_a_map_photo_sent_loud_then_edited(track, subscribers, fake_clock):
     calls = []
-
-    def render(*args):
-        if failure == "timeout":
-            time.sleep(0.1)
-            return b"too late"
-        raise FileNotFoundError("ffmpeg unavailable")
-
-    monkeypatch.setattr(animation, "render_animation", render)
     sender = RecordingSender(on_delivery=lambda action, *args: calls.append(action))
     delivery, _ = make_delivery(subscribers, fake_clock, sender)
-    if failure == "timeout":
-        delivery.animations.timeout = 0.02
 
     async def run():
         delivery.update([track], track.updated_ts)
