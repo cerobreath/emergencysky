@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: If you use EmergencySky in research or a derived system, please cite it as below.
+title: "EmergencySky: targeted drone warnings with Galileo EWSS, Galileo OSNMA and Copernicus"
+type: software
+authors:
+  - given-names: Bogdan
+    family-names: Nahornyy
+  - given-names: Denys
+    family-names: Lysenok
+  - given-names: Andrii
+    family-names: Savenko
+  - given-names: Mariia
+    family-names: Chornonoh
+repository-code: https://github.com/cerobreath/emergencysky
+license: Apache-2.0
+date-released: 2026-11-29
+keywords:
+  - Galileo
+  - EWSS
+  - CAMF
+  - OSNMA
+  - Copernicus
+  - Sentinel-1
+  - Sentinel-3
+  - GHSL
+  - early warning
+  - civil protection

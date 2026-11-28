@@ -1,0 +1,15 @@
+EmergencySky
+Copyright 2026 the EmergencySky authors
+
+This product includes a Kotlin port of galileo-osnma by Daniel Estévez
+(https://github.com/daniestevez/galileo-osnma), used under the Apache License 2.0.
+See app/android/app/src/main/java/ua/emergencysky/alerts/osnma/NOTICE.md.
+
+The CAMF codec implements the Common Alert Message Format Specification, Issue 1.2.
+© European Union / Japan Cabinet Office, 2026.
+
+Population data: GHS-POP R2023A, European Commission, Joint Research Centre.
+
+The README figures in docs/images/readme embed subsets of two typefaces:
+e-Ukraine and e-Ukraine Head (Diia, Ministry of Digital Transformation of Ukraine), CC BY 4.0;
+JetBrains Mono (JetBrains s.r.o.), SIL Open Font License 1.1.
