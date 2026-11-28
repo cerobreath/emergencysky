@@ -232,6 +232,8 @@ def main(argv: list[str] | None = None) -> int:
     demo.add_argument("--db", help="subscriber SQLite database; offline default is in memory")
     demo.add_argument("--fake-subscriber", action="append", type=parse_subscriber, default=[])
     demo.add_argument("--confirmation", choices=("fake", "real"), default="fake")
+    demo.add_argument("--feed-port", type=int, help="serve the replayed zones to the mobile app on this port")
+    demo.add_argument("--feed-host", default="0.0.0.0")
     demo.set_defaults(func=cmd_demo)
 
     b = sub.add_parser("backtest", help="replay channel exports through the pipeline and score the alert")

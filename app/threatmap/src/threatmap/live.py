@@ -328,7 +328,12 @@ async def run_live(s: Settings) -> int:
     out.users, bot.on_forbidden = users, users.deactivate
     from .targeting import TargetedDelivery
 
-    pipe.delivery = TargetedDelivery(users, bot, now=time.time)
+    from .feed import ZoneFeed, serve
+
+    feed = ZoneFeed() if s.feed_port is not None else None
+    if feed is not None:
+        serve(feed, s.feed_host, s.feed_port)
+    pipe.delivery = TargetedDelivery(users, bot, now=time.time, feed=feed)
     notes = Broadcast(bot, users, admins=True)
     frames = Frames(pipe)
     if users.get(s.bot_chat_id).menu is None and store.get_kv("menu_keyboard") == MENU_KEYBOARD_VERSION:

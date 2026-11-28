@@ -71,6 +71,8 @@ class Settings:
     agent_db_path: str = "var/agent.sqlite3"
     budget_daily_usd: float = 1.0
     budget_monthly_usd: float = 20.0
+    feed_host: str = "0.0.0.0"
+    feed_port: int | None = None
 
     @classmethod
     def from_env(cls, env_file: Path | None = None) -> "Settings":
@@ -95,4 +97,6 @@ class Settings:
             agent_db_path=g("AGENT_DB_PATH", "var/agent.sqlite3"),
             budget_daily_usd=float(g("BUDGET_DAILY_USD", "1.0")),
             budget_monthly_usd=float(g("BUDGET_MONTHLY_USD", "20.0")),
+            feed_host=g("FEED_HOST", "0.0.0.0"),
+            feed_port=int(g("FEED_PORT")) if g("FEED_PORT") else None,
         )

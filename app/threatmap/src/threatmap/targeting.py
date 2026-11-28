@@ -12,6 +12,7 @@ from .alert import address_alert_text, address_end_text
 from .bot import TelegramBot
 from .confirmation import ConfirmationJobs
 from .delivery import DeliveryQueue
+from .feed import eta_scale, zone
 from .models import TargetStatus
 from .learning.online import record_shadow
 from .learning.policy import policies
@@ -31,8 +32,9 @@ def warning_map(track, subscriber, ellipse, now: int, online_tiles: bool = True)
 
 class TargetedDelivery:
     def __init__(self, users, sender, model=None, queue=None, now=None, confirmation_runner=None,
-                 online_tiles: bool = True):
+                 online_tiles: bool = True, feed=None):
         self.online_tiles = online_tiles
+        self.feed = feed
         self.users, self.store, self.sender = users, users.store, sender
         self.model = model or RiskModel(store=self.store)
         self.queue = queue or DeliveryQueue(
@@ -53,10 +55,13 @@ class TargetedDelivery:
         subscribers = self.users.subscribers()
         champion, challenger = policies(self.store)
         tax, gaz = default_taxonomy(), default_gazetteer()
+        zones = []
         for track in tracks:
             track = warning_view(track, tax, gaz)
             ended = track.closed or track.status == TargetStatus.LOST or now - track.updated_ts >= 20 * 60
             ellipse = self.model.ellipse(track) if track.last else None
+            if send_alerts and ellipse is not None and not ended:
+                zones.append(zone(track, ellipse, tax))
             people = self.model.people_in_zone(ellipse) if ellipse else None
             for subscriber in subscribers:
                 key = (subscriber.chat_id, track.id)
@@ -101,6 +106,8 @@ class TargetedDelivery:
 
                 self.queue.put(key, subscriber.chat_id, risk.eta_minutes[1] if risk.eta_minutes else math.inf,
                                PRIOR_ORDER[risk.prior_tier], deliver, revision=bool(state))
+        if self.feed is not None:
+            self.feed.publish(zones, eta_scale(champion), now)
         self.store.commit()
 
     async def _deliver(self, track, subscriber, ellipse, risk, reason, fingerprint, now):

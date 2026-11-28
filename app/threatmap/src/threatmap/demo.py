@@ -14,6 +14,7 @@ from .bot import RecordingSender, SilentSender, TelegramBot
 from .config import DEFAULT_EXPORTS, ROOT
 from .confirmation import fake_confirm, guarded_confirm
 from .delivery import DeliveryQueue, RateLimiter
+from .feed import ZoneFeed, serve
 from .pipeline import Pipeline
 from .risk import KYIV
 from .sources.export import load_exports
@@ -51,7 +52,7 @@ class DemoResult:
 
 async def replay(start: str, end: str, speed: float = 10, fake_subscribers=(), exports: Path | None = None,
                  store: Store | None = None, sender=None, clock=time.monotonic, sleep=asyncio.sleep,
-                 on_delivery=None, confirmation: str = "fake", confirmation_runner=None) -> DemoResult:
+                 on_delivery=None, confirmation: str = "fake", confirmation_runner=None, feed=None) -> DemoResult:
     if not math.isfinite(speed) or speed <= 0:
         raise ValueError("demo speed must be finite and positive")
     if confirmation not in ("fake", "real"):
@@ -78,7 +79,7 @@ async def replay(start: str, end: str, speed: float = 10, fake_subscribers=(), e
     queue = DeliveryQueue(limiter, transport_limited=isinstance(sender, TelegramBot))
     runner = confirmation_runner or (fake_confirm if confirmation == "fake" else guarded_confirm)
     delivery = TargetedDelivery(users, sender, queue=queue, confirmation_runner=runner,
-                                online_tiles=isinstance(sender, TelegramBot))
+                                online_tiles=isinstance(sender, TelegramBot), feed=feed)
     pipeline = Pipeline(store, SilentSender(), delivery=delivery)
     beginning = clock()
     index = 0
@@ -116,11 +117,14 @@ def cmd_demo(options) -> int:
         labels.setdefault(chat, len(labels) + 1)
         print(f"[subscriber {labels[chat]} · {action}]\n{text}\n", flush=True)
 
+    feed = ZoneFeed() if options.feed_port is not None else None
+    server = serve(feed, options.feed_host, options.feed_port) if feed is not None else None
+
     async def run():
         sender = TelegramBot(token, "0") if token else RecordingSender(on_delivery=show)
         try:
             return await replay(options.start, options.end, options.speed, options.fake_subscriber,
-                                Path(options.exports), store, sender, confirmation=options.confirmation)
+                                Path(options.exports), store, sender, confirmation=options.confirmation, feed=feed)
         finally:
             if isinstance(sender, TelegramBot):
                 await sender.close()
@@ -142,4 +146,6 @@ def cmd_demo(options) -> int:
               f"{len(result.confirmations)} confirmations.")
         return 0
     finally:
+        if server is not None:
+            server.shutdown()
         store.db.close()
