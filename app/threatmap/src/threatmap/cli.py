@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from .analytics import cost_report, day_window, month_window, stats_report
+from .backtest import TRUTH
 from .config import DEFAULT_EXPORTS, ROOT, Settings
 from .store import Store
 
@@ -52,11 +53,11 @@ def cmd_backtest(a) -> int:
     from pathlib import Path as _Path
 
     sc, pipe = run_backtest(a.exports, a.db, a.start, a.end, sources=a.sources.split(",") if a.sources else None,
-                            llm_cache=_Path(a.llm_cache) if a.llm_cache else None)
+                            llm_cache=_Path(a.llm_cache) if a.llm_cache else None, truth=a.truth)
     print(sc.summary())
     if a.explain:
         print("\nЛожные (первые):")
-        for line in explain_false(pipe, a.explain):
+        for line in explain_false(pipe, a.explain, a.truth):
             print("  ", line)
     return 0
 
@@ -212,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     learn = sub.add_parser("learn", help="daily local learning and shadow promotion gate; no network calls")
     learn.add_argument("--db", default=learning_db())
     learn.add_argument("--as-of", help="ISO timestamp; train on the previous 90 complete Kyiv days")
-    learn.add_argument("--ova", help="local strike_events_ova CSV")
+    learn.add_argument("--ova", help="CSV of officially reported strikes: post_utc, place, lat, lon")
     learn.add_argument("--news-dir", help="local news JSONL directory")
     learn.add_argument("--sentinel-dir", action="append",
                        help="directory with firepoint-eo Sentinel-3 FRP / Sentinel-1 PWTT GeoJSON; repeatable")
@@ -243,8 +244,10 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--db", default=":memory:")
     b.add_argument("--start", help="YYYY-MM-DD (Kyiv time)")
     b.add_argument("--end", help="YYYY-MM-DD (Kyiv time)")
-    b.add_argument("--sources", help="comma-separated: alpha,bravo,group,citychat,charlie,delta")
+    b.add_argument("--sources", help="comma-separated source keys; default: every export found in --exports")
     b.add_argument("--explain", type=int, default=0, help="print N false alerts with features")
+    b.add_argument("--truth", default=str(TRUTH),
+                   help="CSV of observed explosions: start_kyiv (YYYY-MM-DD HH:MM), outcome, time_exact")
     b.add_argument("--llm-cache", help="parse with DeepSeek (prefetched in parallel, cached in this file)")
     b.set_defaults(func=cmd_backtest)
 

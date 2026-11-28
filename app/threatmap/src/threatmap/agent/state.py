@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from ..config import is_channel, is_group
 from ..explosions import ALERT_LINK_WINDOW_S, GROUP_WINDOW_S, ExplosionEvent, ExplosionTracker
 from ..gazetteer import Gazetteer, Place
 from ..geo import dist_to_city_km, haversine_km, kinematics
@@ -11,7 +12,6 @@ from ..taxonomy import Taxonomy
 from ..motion import NEAR_GUARD_KM, track_dist_km
 from ..tracker import ACTIVE_WINDOW_S, Track, TrackPoint
 
-CHANNELS = ("alpha", "bravo", "charlie", "delta")
 THREAT_MEMORY_S = 10 * 60
 RECEDE_KM = 2.0
 REVIVE_S = 60 * 60
@@ -351,7 +351,7 @@ class MapState:
             else:
                 t.area = pos.area or (pos.place.name if pos.place else None) or t.area
         if role == "city_threat" and m:
-            if m.source != "group":
+            if not is_group(m.source):
                 t.city_threat_sources[m.source] = ts
         elif role == "no_city_threat":
             t.city_threat_sources.clear()
@@ -410,7 +410,7 @@ class MapState:
 
     @staticmethod
     def _may_set_status(m: RawMessage | None) -> bool:
-        return m is not None and m.source in CHANNELS
+        return m is not None and is_channel(m.source)
 
     def _explosion(self, op: dict, m: RawMessage | None, now: int, last_alert) -> ExplosionEvent | None:
         if op["where"] != "city" or not m:

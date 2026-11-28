@@ -9,11 +9,6 @@ from pathlib import Path
 from ..models import RawMessage
 
 _SALT = "threatmap-author:"
-EXPORT_DIRS = {
-    "alpha": "alpha", "bravo": "bravo", "group": "relay",
-    "citychat": "citychat", "charlie": "charlie", "delta": "delta",
-    "echo": "echo",
-}
 _EDIT_GRACE_S = 60
 
 
@@ -75,9 +70,18 @@ def read_jsonl(path: str | Path, source: str) -> Iterator[RawMessage]:
             )
 
 
+def discover_sources(root: str | Path) -> list[str]:
+    root = Path(root)
+    if not root.is_dir():
+        return []
+    desktop = {path.parent.name for path in root.glob("*/result.json")}
+    dumps = {path.stem for path in root.glob("*.jsonl")}
+    return sorted(desktop | dumps)
+
+
 def export_path(root: str | Path, source: str) -> Path | None:
     root = Path(root)
-    desktop = root / EXPORT_DIRS.get(source, source) / "result.json"
+    desktop = root / source / "result.json"
     if desktop.exists():
         return desktop
     dump = root / f"{source}.jsonl"
@@ -86,7 +90,7 @@ def export_path(root: str | Path, source: str) -> Path | None:
 
 def load_exports(root: str | Path, sources: Iterable[str] | None = None) -> list[RawMessage]:
     streams = []
-    for source in sources or EXPORT_DIRS:
+    for source in sources or discover_sources(root):
         path = export_path(root, source)
         if path is not None:
             streams.append(read_jsonl(path, source) if path.suffix == ".jsonl" else read_export(path, source))

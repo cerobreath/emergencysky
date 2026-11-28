@@ -3,7 +3,7 @@ from __future__ import annotations
 import itertools
 from dataclasses import dataclass, field
 
-from .config import CITY_NAME, SOURCE_DEPENDENCY, SOURCE_WEIGHT
+from .config import CITY_NAME, source_profile
 from .geo import dist_to_city_km, haversine_km, kinematics
 from .models import ParseResult, PlaceRole, RawMessage, TargetObs, TargetStatus, Valued
 from .taxonomy import Taxonomy, default_taxonomy
@@ -73,7 +73,7 @@ class Track:
     def confidence(self, now: int) -> float:
         miss = 1.0
         for src, ts in self.source_hits.items():
-            w = SOURCE_WEIGHT.get(src, 0.5) * SOURCE_DEPENDENCY.get(src, 1.0)
+            w = source_profile(src).evidence_weight
             decay = 0.5 ** (max(0, now - ts) / CONF_HALF_LIFE_S)
             miss *= 1 - w * decay
         return 1 - miss

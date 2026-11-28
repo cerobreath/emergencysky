@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import csv
 import json
 from dataclasses import dataclass, field
@@ -12,12 +13,11 @@ from .alert import AlertPolicy
 from .bot import RecordingSender
 from .config import ROOT
 from .pipeline import Pipeline
-from .sources.export import EXPORT_DIRS, load_exports, merge_streams, read_export
+from .sources.export import discover_sources, load_exports, merge_streams, read_export
 from .store import Store
 
 KYIV = ZoneInfo("Europe/Kyiv")
-EXPORTS = EXPORT_DIRS
-TRUTH = ROOT / "kb" / "research" / "explosion-events.csv"
+TRUTH = Path(os.environ.get("TRUTH_CSV", ROOT / "var" / "truth.csv"))
 
 
 @dataclass
@@ -26,9 +26,12 @@ class Truth:
     outcome: str
 
 
-def load_truth(path: Path = TRUTH) -> list[Truth]:
+def load_truth(path: str | Path = TRUTH) -> list[Truth]:
+    path = Path(path)
+    if not path.is_file():
+        return []
     out = []
-    m = {"прилёт": "hit", "сбитие": "shot_down", "непонятно": "unclear"}
+    m = {"прилёт": "hit", "сбитие": "shot_down", "непонятно": "unclear", "hit": "hit", "shot_down": "shot_down"}
     with open(path, encoding="utf-8") as f:
         for r in csv.DictReader(f):
             if r.get("time_exact") not in ("1", "True", "true"):
@@ -109,16 +112,16 @@ async def _replay(exports_dir: Path, db: str, start: int | None, end: int | None
 
 def run_backtest(exports_dir: str | Path, db: str = ":memory:", start: str | None = None, end: str | None = None,
                  policy: AlertPolicy | None = None, sources: list[str] | None = None,
-                 llm_cache: Path | None = None) -> tuple[Score, Pipeline]:
+                 llm_cache: Path | None = None, truth: str | Path = TRUTH) -> tuple[Score, Pipeline]:
     s_ts = int(datetime.fromisoformat(start).replace(tzinfo=KYIV).timestamp()) if start else None
     e_ts = int(datetime.fromisoformat(end).replace(tzinfo=KYIV).timestamp()) if end else None
-    chosen = sources or list(EXPORTS)
+    chosen = sources or discover_sources(exports_dir)
     llm = asyncio.run(_prefetched_llm(Path(exports_dir), s_ts, e_ts, policy, chosen, llm_cache)) if llm_cache else None
     pipe, sender = asyncio.run(_replay(Path(exports_dir), db, s_ts, e_ts, policy, chosen, llm))
     rows = pipe.store.q("SELECT ts FROM decisions WHERE send=1 ORDER BY ts")
     alert_ts = [r["ts"] for r in rows]
     span = pipe.store.q("SELECT MIN(ts) a, MAX(ts) b FROM messages")[0]
-    sc = score(alert_ts, load_truth(), s_ts or span["a"], e_ts or span["b"])
+    sc = score(alert_ts, load_truth(truth), s_ts or span["a"], e_ts or span["b"])
     return sc, pipe
 
 
@@ -136,8 +139,8 @@ async def _prefetched_llm(exports_dir: Path, start: int | None, end: int | None,
     return CachedLLM(answers)
 
 
-def explain_false(pipe: Pipeline, limit: int = 10) -> list[str]:
-    truth = load_truth()
+def explain_false(pipe: Pipeline, limit: int = 10, truth_path: str | Path = TRUTH) -> list[str]:
+    truth = load_truth(truth_path)
     out = []
     for r in pipe.store.q("SELECT ts, track_id, features, text FROM decisions WHERE send=1 ORDER BY ts"):
         if any(0 <= t.ts - r["ts"] <= 15 * 60 and t.outcome != "unclear" for t in truth):

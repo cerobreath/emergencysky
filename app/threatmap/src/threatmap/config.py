@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REPO = ROOT.parents[1]
-_DESKTOP_EXPORTS = ROOT / "kb" / "data-samples" / "exports"
-DEFAULT_EXPORTS = _DESKTOP_EXPORTS if _DESKTOP_EXPORTS.is_dir() else REPO / "data" / "telegram"
 DATA_DIR = ROOT / "data"
+DEFAULT_EXPORTS = Path(os.environ.get("EXPORTS_DIR", ROOT / "var" / "exports"))
 
 CITY_NAME = "Чернігів"
 CITY_NAME_RU = "Чернигов"
@@ -17,16 +16,81 @@ NEAR_RING_KM = 15.0
 AUDIBLE_KM = 10.0
 ALMOST_KM = 25.0
 
-SOURCE_KEYS = ("alpha", "bravo", "group", "citychat", "charlie", "delta")
-SOURCE_WEIGHT = {
-    "alpha": 0.75,
-    "bravo": 0.75,
-    "group": 0.6,
-    "citychat": 0.6,
-    "charlie": 0.7,
-    "delta": 0.7,
+
+class SourceKind(StrEnum):
+    CHANNEL = "channel"
+    GROUP = "group"
+    CITY_CHAT = "city_chat"
+    NEWS = "news"
+    OTHER = "other"
+
+
+DEFAULT_WEIGHT = {
+    SourceKind.CHANNEL: 0.7,
+    SourceKind.GROUP: 0.6,
+    SourceKind.CITY_CHAT: 0.6,
+    SourceKind.NEWS: 0.5,
+    SourceKind.OTHER: 0.5,
 }
-SOURCE_DEPENDENCY = {"citychat": 0.7}
+CITY_CHAT_DEPENDENCY = 0.7
+
+
+@dataclass(frozen=True)
+class SourceProfile:
+    kind: SourceKind
+    weight: float
+
+    @property
+    def evidence_weight(self) -> float:
+        return self.weight * (CITY_CHAT_DEPENDENCY if self.kind is SourceKind.CITY_CHAT else 1.0)
+
+
+_profiles: dict[str, SourceProfile] | None = None
+
+
+def configure_sources(kinds: dict[str, str], weights: dict[str, float] | None = None) -> None:
+    global _profiles
+    weights = weights or {}
+    _profiles = {}
+    for key in {*kinds, *weights}:
+        kind = SourceKind(kinds.get(key, SourceKind.CHANNEL))
+        _profiles[key] = SourceProfile(kind, float(weights.get(key, DEFAULT_WEIGHT[kind])))
+
+
+def reload_sources() -> None:
+    global _profiles
+    _profiles = None
+    _configured_from_env()
+
+
+def _configured_from_env() -> dict[str, SourceProfile]:
+    if _profiles is None:
+        _load_dotenv(ROOT / ".env")
+        kinds = {key: SourceKind.CHANNEL for key in _parse_sources(os.environ.get("SOURCES", ""))}
+        kinds |= _parse_sources(os.environ.get("SOURCE_KINDS", ""))
+        weights = {key: float(value) for key, value in _parse_sources(os.environ.get("SOURCE_WEIGHTS", "")).items()}
+        configure_sources(kinds, weights)
+    return _profiles
+
+
+def source_profile(key: str) -> SourceProfile:
+    return _configured_from_env().get(key, SourceProfile(SourceKind.OTHER, DEFAULT_WEIGHT[SourceKind.OTHER]))
+
+
+def sources_of_kind(kind: SourceKind) -> list[str]:
+    return sorted(key for key, profile in _configured_from_env().items() if profile.kind is kind)
+
+
+def is_channel(key: str | None) -> bool:
+    return key is not None and source_profile(key).kind is SourceKind.CHANNEL
+
+
+def is_group(key: str | None) -> bool:
+    return key is not None and source_profile(key).kind is SourceKind.GROUP
+
+
+def is_city_chat(key: str | None) -> bool:
+    return key is not None and source_profile(key).kind is SourceKind.CITY_CHAT
 
 
 def _load_dotenv(path: Path) -> None:
@@ -77,6 +141,7 @@ class Settings:
     @classmethod
     def from_env(cls, env_file: Path | None = None) -> "Settings":
         _load_dotenv(env_file or ROOT / ".env")
+        reload_sources()
         g = os.environ.get
         api_id = g("TG_API_ID")
         return cls(

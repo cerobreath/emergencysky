@@ -7,12 +7,12 @@ import operator
 import re
 from dataclasses import dataclass, field
 
-from ..config import CITY_LATLON, NEAR_RING_KM
+from ..config import CITY_LATLON, NEAR_RING_KM, is_channel, is_group, source_profile
 from ..gazetteer import Gazetteer, Place
 from ..geo import ORIGINS, bearing_deg, dist_to_city_km, from_direction_ru, haversine_km
 from ..models import RawMessage
 from ..taxonomy import Taxonomy
-from .state import CHANNELS, CLEAR_OTHER_SOURCE_S, MapState, Position, bearing_name, km_to_rings, point_in_rings
+from .state import CLEAR_OTHER_SOURCE_S, MapState, Position, bearing_name, km_to_rings, point_in_rings
 
 OBLAST_BUFFER_KM = 25.0
 MAX_CALC_LEN = 300
@@ -422,7 +422,7 @@ class Turn:
                        city_threat=False, origin=None, route=None) -> dict:
         m = self._msg(msg)
         pos = self._position(position, m)
-        group = bool(city_threat) and m is not None and m.source == "group"
+        group = bool(city_threat) and m is not None and is_group(m.source)
         city_threat = city_threat and not group
         tmp = f"N{len(self.tmp) + 1}"
         op = {"op": "create", "tmp": tmp, "types": self._types(types), "type_conf": type_conf, "count": count,
@@ -435,7 +435,7 @@ class Turn:
 
     def t_observe(self, track, msg, role, why, position=None) -> dict:
         m = self._msg(msg, required=role != "lost")
-        if role == "city_threat" and m is not None and m.source == "group":
+        if role == "city_threat" and m is not None and is_group(m.source):
             ref = self._track(track)
             return {**self._stage({"op": "observe", "track": ref, "msg": msg, "role": "confirm", "position": None,
                                    "why": why}), "note": GROUP_NO_THREAT}
@@ -501,13 +501,13 @@ class Turn:
         ref = self._track(track)
         if ref.startswith("T"):
             t = self.state.tracks[int(ref[1:])]
-            if self.state.near_or_threat(t, self.now) and (m is None or m.source not in CHANNELS) \
+            if self.state.near_or_threat(t, self.now) and (m is None or not is_channel(m.source)) \
                     and reason not in ("duplicate", "error"):
                 self._stage({"op": "lost", "track": ref, "msg": msg, "why": why})
                 return {"ok": True, "staged": "lost", "note": "ціль біля міста/під загрозою: закриття лише за словом "
                         "каналу; позначено «пропала», лишається на карті"}
             if reason == "all_clear" and m is not None:
-                others = [s for s, ts in t.source_hits.items() if s != m.source and s in CHANNELS
+                others = [s for s, ts in t.source_hits.items() if s != m.source and is_channel(s)
                           and self.now - ts <= CLEAR_OTHER_SOURCE_S]
                 if others:
                     raise ToolError(f"{ref} нещодавно оновлював {', '.join(others)}: «чисто» від {m.source} її не "
@@ -516,7 +516,7 @@ class Turn:
 
     def t_city_event(self, kind, msg, why) -> dict:
         m = self._msg(msg)
-        if kind == "threat" and m.source == "group":
+        if kind == "threat" and is_group(m.source):
             raise ToolError("одна група без каналу не ставить загрозу місту")
         return self._stage({"op": "city_event", "kind": kind, "msg": msg, "why": why})
 
@@ -592,7 +592,7 @@ _INVISIBLE = dict.fromkeys(map(ord, "​‌‍⁠﻿‪‫‬‭‮⁦⁧⁨⁩"
 
 def msg_dict(m: RawMessage, limit: int | None = 300) -> dict:
     text = (m.text or "").translate(_INVISIBLE).strip()
-    d = {"ref": m.key, "t": _hhmm(m.edited_ts or m.ts), "src": m.source}
+    d = {"ref": m.key, "t": _hhmm(m.edited_ts or m.ts), "src": m.source, "source_kind": source_profile(m.source).kind.value}
     if m.author:
         d["author"] = m.author
     if m.reply_to:

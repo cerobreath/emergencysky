@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from threatmap import config
 from threatmap.models import PlaceRole, Valued
 from threatmap.tracker import Track, TrackPoint
 
@@ -23,6 +24,21 @@ class FakeClock:
 @pytest.fixture
 def fake_clock():
     return FakeClock()
+
+
+TEST_SOURCE_KINDS = {
+    "alpha": "channel", "bravo": "channel", "charlie": "channel", "delta": "channel",
+    "group": "group", "citychat": "city_chat",
+    "news_a": "news", "news_b": "news", "news_c": "news", "news_d": "news", "news_e": "news",
+}
+TEST_SOURCE_WEIGHTS = {"alpha": 0.75, "bravo": 0.75}
+
+
+@pytest.fixture(autouse=True)
+def test_sources():
+    config.configure_sources(TEST_SOURCE_KINDS, TEST_SOURCE_WEIGHTS)
+    yield
+    config.configure_sources(TEST_SOURCE_KINDS, TEST_SOURCE_WEIGHTS)
 
 
 @pytest.fixture(autouse=True)

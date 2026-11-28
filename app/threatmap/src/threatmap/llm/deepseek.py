@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from ..config import source_profile
 from ..gazetteer import Gazetteer, default_gazetteer
 from ..models import (
     ExplosionStatus,
@@ -64,9 +65,9 @@ altitude: число метрів або "low"; method: radar | acoustic | visua
 Повідомлення: «мінус по ньому, вичьоркуєм.» → {"kind":"outcome","explosion":null,"city_threat":false,"city_all_clear":false,"targets":[{"types":[],"count":null,"status":"shot_down","places":[],"speed_kmh":null,"altitude":null,"method":null,"hedge":false}]}
 Повідомлення: «Обидва летять на район Городня-Сновськ з 2 сторін» → {"kind":"track_update","explosion":null,"city_threat":false,"city_all_clear":false,"targets":[{"types":[],"count":2,"status":"moving","places":[{"name":"Городня","role":"to"},{"name":"Сновськ","role":"to"}],"speed_kmh":null,"altitude":null,"method":null,"hedge":false}]}
 Повідомлення: «Толік на зв'язку» → {"kind":"chatter","explosion":null,"explosion_where":null,"city_threat":false,"city_all_clear":false,"targets":[]}
-Повідомлення [citychat]: «ВИБУХ» → {"kind":"outcome","explosion":"unclear","explosion_where":"city","city_threat":false,"city_all_clear":false,"targets":[]}
-Повідомлення [citychat]: «🔥 Сили оборони у Брянську атакували нафтобазу. На підприємстві пожежа» → {"kind":"chatter","explosion":null,"explosion_where":"elsewhere","city_threat":false,"city_all_clear":false,"targets":[]}
-Повідомлення [citychat]: «Речі безкоштовно, ТІЛЬКИ ЧЕРНІГІВ t.me/...» → {"kind":"chatter","explosion":null,"explosion_where":null,"city_threat":false,"city_all_clear":false,"targets":[]}
+Повідомлення [source_kind=city_chat]: «ВИБУХ» → {"kind":"outcome","explosion":"unclear","explosion_where":"city","city_threat":false,"city_all_clear":false,"targets":[]}
+Повідомлення [source_kind=city_chat]: «🔥 Сили оборони у Брянську атакували нафтобазу. На підприємстві пожежа» → {"kind":"chatter","explosion":null,"explosion_where":"elsewhere","city_threat":false,"city_all_clear":false,"targets":[]}
+Повідомлення [source_kind=city_chat]: «Речі безкоштовно, ТІЛЬКИ ЧЕРНІГІВ t.me/...» → {"kind":"chatter","explosion":null,"explosion_where":null,"city_threat":false,"city_all_clear":false,"targets":[]}
 """
 
 _ROLE = {r.value: r for r in PlaceRole}
@@ -96,7 +97,7 @@ class DeepSeekParser(LLMParser):
     @staticmethod
     def _line(m: RawMessage, limit: int | None = None) -> str:
         text = m.text.translate(_INVISIBLE).strip()
-        return json.dumps({"t": _hhmm(m.ts), "src": m.source, "id": m.msg_id, "reply_to": m.reply_to,
+        return json.dumps({"t": _hhmm(m.ts), "src": m.source, "source_kind": source_profile(m.source).kind.value, "id": m.msg_id, "reply_to": m.reply_to,
                            "text": text[:limit] if limit else text}, ensure_ascii=False)
 
     def _user_content(self, msg: RawMessage, ctx: ParseContext) -> str:

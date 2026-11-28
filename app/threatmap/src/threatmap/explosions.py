@@ -6,6 +6,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from .models import ExplosionStatus, ParseResult, PlaceRole, TargetStatus
+from .config import is_city_chat
 from .geo import dist_to_city_km
 
 GROUP_WINDOW_S = 5 * 60
@@ -45,7 +46,7 @@ def is_city_related(pr: ParseResult) -> bool:
     if pr.by_llm:
         return pr.explosion_where == "city"
     text = pr.msg.text
-    if pr.msg.source == "citychat":
+    if is_city_chat(pr.msg.source):
         return not _ELSEWHERE.search(text)
     for t in pr.targets:
         for p in t.places:

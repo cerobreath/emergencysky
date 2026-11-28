@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .config import CITY_NAME, NEAR_RING_KM
+from .config import CITY_NAME, NEAR_RING_KM, is_city_chat
 from .geo import dist_to_city_km, heading_to_city
 from .models import TargetStatus, Valued
 from .taxonomy import Taxonomy, default_taxonomy
@@ -127,7 +127,7 @@ class AlertEngine:
         heading = t.heading.value if t.heading.known else None
         head_city = heading_to_city(t.last.latlon, heading) if t.last else None
         recent_threat = {s for s, ts in t.city_threat_sources.items() if now - ts <= self.p.second_source_window_s}
-        indep = {s for s in recent_threat if s != "citychat"}
+        indep = {s for s in recent_threat if not is_city_chat(s)}
         eta = eta_minutes(t)
         classes = sorted({self.tax.cls(x) or "?" for x in t.type_candidates})
         return {
@@ -210,13 +210,13 @@ def main(argv: list[str] | None = None) -> int:
     from pathlib import Path
 
     from .cli import main as legacy_main
-    from .config import ROOT
+    from .config import DEFAULT_EXPORTS
 
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] != "backtest":
         return legacy_main(args)
     parser = argparse.ArgumentParser(prog="threatmap backtest")
-    parser.add_argument("--exports", default=str(ROOT / "kb" / "data-samples" / "exports"))
+    parser.add_argument("--exports", default=str(DEFAULT_EXPORTS))
     parser.add_argument("--db", default=":memory:")
     parser.add_argument("--start", help="YYYY-MM-DD (Kyiv time)")
     parser.add_argument("--end", help="YYYY-MM-DD (Kyiv time)")
