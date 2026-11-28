@@ -29,11 +29,13 @@ import ua.emergencysky.alerts.integrity.IntegrityReport
 import ua.emergencysky.alerts.integrity.NetworkFix
 import ua.emergencysky.alerts.integrity.SatelliteSignal
 import ua.emergencysky.alerts.integrity.SignalReading
+import ua.emergencysky.alerts.location.NetworkPoint
 
 private const val NTP_TOLERANCE_MS = 1_000L
 private const val AUTO_TIME_TOLERANCE_MS = 10_000L
 private const val GNSS_INTERVAL_MS = 1_000L
 private const val NETWORK_INTERVAL_MS = 30_000L
+private const val UNKNOWN_NETWORK_ACCURACY_M = 5_000.0
 
 private const val TIME_ANCHOR_MAX_AGE_MS = 5_000L
 private const val TIME_CHECK_MAX_AGE_MS = 60_000L
@@ -53,6 +55,7 @@ class GnssMonitor(
     private val detector: IntegrityDetector,
     private val osnmaFeeder: GalileoOsnmaFeeder?,
     private val onReport: (IntegrityReport) -> Unit,
+    private val onNetworkPoint: (NetworkPoint) -> Unit = {},
     private val onOsnmaPipeline: (OsnmaPipeline) -> Unit = {},
 ) {
     private val locationManager = context.getSystemService(LocationManager::class.java)
@@ -93,10 +96,10 @@ class GnssMonitor(
     private val gnssListener = LocationListener { location -> onReport(detector.onFix(location.toFix())) }
 
     private val networkListener = LocationListener { location ->
-        detector.onNetworkFix(
-            NetworkFix(location.elapsedRealtimeNanos / 1_000_000, LatLon(location.latitude, location.longitude),
-                if (location.hasAccuracy()) location.accuracy.toDouble() else 5_000.0),
-        )
+        val position = LatLon(location.latitude, location.longitude)
+        val accuracyM = if (location.hasAccuracy()) location.accuracy.toDouble() else UNKNOWN_NETWORK_ACCURACY_M
+        detector.onNetworkFix(NetworkFix(location.elapsedRealtimeNanos / 1_000_000, position, accuracyM))
+        onNetworkPoint(NetworkPoint(position, location.time, accuracyM))
     }
 
     @RequiresPermission(Manifest.permission.ACCESS_FINE_LOCATION)

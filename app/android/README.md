@@ -61,8 +61,11 @@ Limits: phones decode I/NAV pages intermittently (under 10 % of the time on most
 |---|---|---|---|---|
 | `OK` | any | current GNSS fix | yes | none |
 | `JAMMED` or `SPOOFED` | yes | the picked place | yes | in the app: "тривоги за обраним місцем" |
-| `JAMMED` or `SPOOFED` | no | none | **no** | silent notification "тривоги на паузі" with "Обрати на мапі" and "Я там же" (re-use the last trusted fix) |
-| `NO_FIX`, `UNKNOWN` | any | the newer of the picked place and the last trusted fix | yes | only if neither exists |
+| `JAMMED` or `SPOOFED` | no | the Wi-Fi/cell position, if it is at most 5 min old and within 5 km accuracy | yes | in the app: "тривоги за Wi-Fi і вишками" |
+| `JAMMED` or `SPOOFED` | no, and no usable Wi-Fi/cell position | none | **no** | silent notification "тривоги на паузі" with "Обрати на мапі" and "Я там же" (re-use the last trusted fix) |
+| `NO_FIX`, `UNKNOWN` | any | the newest of the picked place, the last trusted fix and a usable Wi-Fi/cell position | yes | only if none exists |
+
+The Wi-Fi/cell position is Android's `network` provider (requested every 30 s). It does not use satellites, so GNSS jamming and spoofing do not move it; it needs visible Wi-Fi networks or cell towers and Google's location service, and it is only as good as its accuracy (tens of metres with Wi-Fi, up to kilometres with cell towers only). Faking it takes fake Wi-Fi access points or a fake base station nearby.
 
 The place can be picked on an OpenStreetMap map (MapLibre) or, without map tiles, from the list of 57 Chernihiv oblast hromadas (centroids, same list as the bot).
 

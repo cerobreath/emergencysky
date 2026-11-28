@@ -36,6 +36,7 @@ import ua.emergencysky.alerts.integrity.IntegrityReport
 import ua.emergencysky.alerts.integrity.IntegrityState
 import ua.emergencysky.alerts.location.LocationNotice
 import ua.emergencysky.alerts.location.PinnedPoint
+import ua.emergencysky.alerts.location.NetworkPoint
 import ua.emergencysky.alerts.location.resolveAlertLocation
 import ua.emergencysky.alerts.zones.AlarmBook
 import ua.emergencysky.alerts.zones.evaluateZone
@@ -85,6 +86,7 @@ class GuardService : Service() {
         notifier.cancelLocationNotice()
         GuardStatus.running.value = false
         GuardStatus.osnma.value = null
+        GuardStatus.network.value = null
         super.onDestroy()
     }
 
@@ -121,7 +123,7 @@ class GuardService : Service() {
             return false
         }
         val feeder = if (osnma) GalileoOsnmaFeeder() else null
-        monitor = GnssMonitor(this, detector, feeder, ::onReport) { GuardStatus.osnma.value = it }.also { it.start() }
+        monitor = GnssMonitor(this, detector, feeder, ::onReport, ::onNetworkPoint) { GuardStatus.osnma.value = it }.also { it.start() }
         return true
     }
 
@@ -129,6 +131,11 @@ class GuardService : Service() {
         GuardStatus.integrity.value = report
         val trusted = report.trustedFix
         if (report.state == IntegrityState.OK && trusted != null && trusted == report.lastFix) recordTrusted(trusted)
+        refresh()
+    }
+
+    private fun onNetworkPoint(point: NetworkPoint) {
+        GuardStatus.network.value = point
         refresh()
     }
 
@@ -183,7 +190,8 @@ class GuardService : Service() {
         if (monitor == null) return
         val report = GuardStatus.integrity.value
         val lastTrusted = settings.lastTrustedPoint.value
-        val location = resolveAlertLocation(report, settings.manualPoint.value, lastTrusted)
+        val location = resolveAlertLocation(report, settings.manualPoint.value, lastTrusted, GuardStatus.network.value,
+            System.currentTimeMillis())
         GuardStatus.location.value = location
         val canConfirm = lastTrusted != null && location.notice == LocationNotice.INTERFERENCE_PICK
         notifier.locationNotice(location, report, canConfirm)

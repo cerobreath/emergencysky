@@ -3,6 +3,7 @@ package ua.emergencysky.alerts.ui
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 import ua.emergencysky.alerts.geo.LatLon
 import ua.emergencysky.alerts.integrity.Indicator
 import ua.emergencysky.alerts.integrity.IntegrityState
@@ -42,6 +43,7 @@ object Texts {
         LocationSource.GNSS -> "GNSS, перевірено"
         LocationSource.LAST_TRUSTED_FIX -> "остання перевірена позиція GNSS"
         LocationSource.MANUAL -> "обране вручну"
+        LocationSource.NETWORK -> "Wi-Fi і вишки зв'язку"
         LocationSource.NONE -> "невідоме"
     }
 
@@ -53,6 +55,7 @@ object Texts {
     fun noticeTitle(notice: LocationNotice, state: IntegrityState) = when (notice) {
         LocationNotice.INTERFERENCE_PICK -> "${state(state)}: тривоги на паузі"
         LocationNotice.INTERFERENCE_USING_MANUAL -> "${state(state)}: тривоги за обраним місцем"
+        LocationNotice.INTERFERENCE_USING_NETWORK -> "${state(state)}: тривоги за Wi-Fi і вишками"
         LocationNotice.NO_LOCATION -> "Місце невідоме: тривоги на паузі"
         LocationNotice.NONE -> ""
     }
@@ -62,6 +65,8 @@ object Texts {
             "Позиції телефона зараз не можна вірити. Обери приблизне місце на мапі, і тривоги повернуться."
         LocationNotice.INTERFERENCE_USING_MANUAL ->
             "Позицію GNSS не використовуємо. Якщо ти вже не там, обери нове місце."
+        LocationNotice.INTERFERENCE_USING_NETWORK ->
+            "Позицію GNSS не використовуємо. Місце визначено за мережами Wi-Fi і вишками зв'язку, глушіння й підміна супутників на нього не впливають."
         LocationNotice.NO_LOCATION -> "Обери приблизне місце на мапі, щоб отримувати тривоги."
         LocationNotice.NONE -> ""
     }
@@ -102,6 +107,12 @@ object Texts {
 
     fun coordinates(position: LatLon) =
         String.format(Locale.ROOT, "%.4f, %.4f", position.latitude, position.longitude)
+
+    fun accuracy(accuracyM: Double?): String = when {
+        accuracyM == null -> ""
+        accuracyM < 1_000 -> "±${accuracyM.roundToInt()} м"
+        else -> String.format(Locale.ROOT, "±%.1f км", accuracyM / 1_000)
+    }
 
     fun age(wallMs: Long?, nowMs: Long): String {
         if (wallMs == null) return ""

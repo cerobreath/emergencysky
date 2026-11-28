@@ -10,6 +10,7 @@ import ua.emergencysky.alerts.integrity.IntegrityReport
 import ua.emergencysky.alerts.location.AlertLocation
 import ua.emergencysky.alerts.location.LocationNotice
 import ua.emergencysky.alerts.location.LocationSource
+import ua.emergencysky.alerts.location.NetworkPoint
 import ua.emergencysky.alerts.zones.ZoneRisk
 
 object AppGraph {
@@ -28,6 +29,7 @@ object GuardStatus {
     val feed = MutableStateFlow(FeedState())
     val risks = MutableStateFlow<List<ZoneRisk>>(emptyList())
     val osnma = MutableStateFlow<OsnmaPipeline?>(null)
+    val network = MutableStateFlow<NetworkPoint?>(null)
 }
 
 class EmergencySkyApp : Application() {

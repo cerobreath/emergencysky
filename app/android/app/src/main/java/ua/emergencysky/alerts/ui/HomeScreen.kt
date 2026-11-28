@@ -254,7 +254,8 @@ private fun LocationCard(
         if (running) {
             val position = location.position
             Text(if (position == null) "Невідоме" else Texts.coordinates(position), style = MaterialTheme.typography.titleMedium)
-            Text("Джерело: ${Texts.source(location.source)} ${Texts.age(location.wallMs, now)}".trim(),
+            Text("Джерело: ${Texts.source(location.source)} ${Texts.accuracy(location.accuracyM)} ${Texts.age(location.wallMs, now)}"
+                .replace(Regex(" +"), " ").trim(),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         manual?.let {
@@ -264,7 +265,7 @@ private fun LocationCard(
             Text("Остання перевірена GNSS: ${Texts.coordinates(it.position)}, ${Texts.age(it.wallMs, now)}",
                 style = MaterialTheme.typography.bodySmall)
         }
-        Text("Коли GNSS заглушено або підмінено, тривоги йдуть лише за обраним вручну місцем.",
+        Text("Коли GNSS заглушено або підмінено, тривоги йдуть за обраним вручну місцем, а без нього — за Wi-Fi і вишками зв'язку.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onPickLocation) { Text(if (manual == null) "Обрати місце" else "Змінити місце") }
