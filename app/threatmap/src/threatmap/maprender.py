@@ -76,11 +76,14 @@ OBLAST_LABELS = [
     ("Козелець", 50.91606, 31.11675), ("Ічня", 50.86234, 32.39101), ("Семенівка", 52.17853, 32.57755),
     ("Славутич", 51.5201, 30.7562), ("Березна", 51.57789, 31.79028),
 ]
+_USER_FONTS = os.path.expanduser("~/Library/Fonts")
 _FONTS = {
     False: [os.environ.get("THREATMAP_FONT", ""), "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/System/Library/Fonts/Supplemental/Verdana.ttf"],
+            f"{_USER_FONTS}/DejaVuSans.ttf", "/Library/Fonts/DejaVuSans.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf"],
     True: [os.environ.get("THREATMAP_FONT_BOLD", ""), "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-           "/System/Library/Fonts/Supplemental/Verdana Bold.ttf"],
+           f"{_USER_FONTS}/DejaVuSans-Bold.ttf", "/Library/Fonts/DejaVuSans-Bold.ttf",
+           "/System/Library/Fonts/Supplemental/Arial Bold.ttf"],
 }
 
 

@@ -180,10 +180,13 @@ INK = (236, 240, 248)
 MUTED = (146, 158, 180)
 RED = (255, 82, 82)
 AMBER = (255, 193, 70)
-_SANS = {False: ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/System/Library/Fonts/Supplemental/Verdana.ttf"],
+_SANS = {False: ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", os.path.expanduser("~/Library/Fonts/DejaVuSans.ttf"),
+                 "/System/Library/Fonts/Supplemental/Arial.ttf"],
          True: ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                "/System/Library/Fonts/Supplemental/Verdana Bold.ttf"]}
-_MONO = ["/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "/System/Library/Fonts/Menlo.ttc"]
+                os.path.expanduser("~/Library/Fonts/DejaVuSans-Bold.ttf"),
+                "/System/Library/Fonts/Supplemental/Arial Bold.ttf"]}
+_MONO = ["/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", os.path.expanduser("~/Library/Fonts/DejaVuSansMono.ttf"),
+         "/System/Library/Fonts/Menlo.ttc"]
 
 
 @lru_cache(maxsize=32)
