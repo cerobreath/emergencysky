@@ -233,7 +233,7 @@ private fun IntegrityCard(report: IntegrityReport, osnmaLine: String?) {
 private fun BandRow(band: BandStatus) {
     fun db(value: Double?) = value?.let { String.format(Locale.ROOT, "%5.1f", it) } ?: "    –"
     Text(
-        "${band.key.label.padEnd(9)} супутн. ${band.signals.toString().padStart(2)}  C/N0 ${db(band.recentCn0DbHz)}  AGC ${db(band.recentAgcDb)}",
+        "${band.key.label.padEnd(9)} супутн. ${band.signals.toString().padStart(2)}  C/N0 ${db(band.recentCn0DbHz.takeIf { band.signals > 0 })}  AGC ${db(band.recentAgcDb)}",
         fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

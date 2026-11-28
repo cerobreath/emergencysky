@@ -27,18 +27,18 @@ flowchart LR
 
 | Indicator | Kind | Rule | Basis |
 |---|---|---|---|
-| `AGC_CN0_DROP` | jamming | per constellation and band: mean AGC and mean C/N0 of the 3 strongest signals over the last 10 epochs both drop against the 50 epochs before (AGC ≥ 3 dB, C/N0 ≥ 3 dB), 3 epochs in a row | GnssLogger Spoof/Jam rule; thresholds are ours |
-| `CN0_RISE_AGC_DROP` | spoofing | same windows, AGC drops ≥ 3 dB while C/N0 rises ≥ 3 dB | GnssLogger Spoof/Jam rule; thresholds are ours |
+| `AGC_CN0_DROP` | jamming | per constellation and band, one epoch per `GnssMeasurementsEvent`: the mean of the last 10 epochs falls more than 20 % below the mean of the 50 before, for both AGC and C/N0 (average of the 3 strongest signals). AGC is normalised so the band's first sample reads 20 dB. A band's C/N0 series only grows while it has signals, so losing every signal is not a C/N0 drop. Checks start after 15 epochs; a gap of more than 10 s between epochs restarts the windows | GnssLogger Spoof/Jam rule, constants from the team's notes on the app |
+| `CN0_RISE_AGC_DROP` | spoofing | same windows, AGC falls more than 20 % while C/N0 rises more than 20 % | GnssLogger Spoof/Jam rule |
 | `AGC_BELOW_BASELINE` | jamming | AGC ≥ 6 dB below this phone's learned clean level for the band, and C/N0 < 30 dB-Hz | ours: covers jamming that is already on when the app starts, which the change rule cannot see |
-| `TIME_MISMATCH` | spoofing | GNSS time differs from network time by more than 1 s (NTP clock, API 33+) or 10 s (auto time), 3 fixes in a row | GnssLogger Spoof/Jam rule |
+| `TIME_MISMATCH` | spoofing | under open sky (at least 1 GPS and 2 satellites in all at ≥ 30° elevation and ≥ 27 dB-Hz, seen within 2 s of the fix), GNSS time differs from network time by more than 1 s (NTP clock, API 33+) or 10 s (auto time), 3 fixes in a row | GnssLogger Spoof/Jam rule; the 3-fix confirmation and the auto-time fallback are ours |
 | `POSITION_JUMP` | spoofing | fix moves away from the last trusted fix faster than 100 m/s; cleared when a fix comes back within 2 km + 50 m/s × elapsed time, or after 30 s of agreement with the network location | ours |
 | `NETWORK_MISMATCH` | spoofing | fix more than max(15 km, 3 × summed accuracies) from the cell/Wi-Fi location for 10 s | GNSSAlarm (Miralles et al.) |
 | `MOCK_LOCATION` | spoofing | `Location.isMock()` | Android API |
 | `UNIFORM_CN0` + `STRONG_CN0` | spoofing if both hold 10 s | ≥ 8 used signals over ≥ 40° of elevation with C/N0 standard deviation < 1.5 dB, and ≥ 3 signals at ≥ 55 dB-Hz | ours, supporting only |
 
-A jamming or spoofing state holds until the evidence clears: for the AGC rules, until AGC is back near its pre-onset level for 20 s. Losing the fix indoors raises the gain instead of lowering it, so it stays `NO_FIX` and does not raise a warning. Without AGC (many phones before Android 13, and some after) jamming cannot be told apart from a lost fix; the app says so on screen.
+A jamming or spoofing state holds until the evidence clears: for the AGC rules, until AGC is back near its pre-onset level for 20 s. GnssLogger instead keeps a failed check until the user resets it. Losing the fix indoors raises the gain instead of lowering it, so it stays `NO_FIX` and does not raise a warning. Without AGC (many phones before Android 13, and some after) jamming cannot be told apart from a lost fix; the app says so on screen.
 
-All thresholds are in `integrity/Thresholds.kt` and are not yet calibrated on real phones. Chernihiv jamming episodes are the obvious calibration set.
+All thresholds are in `integrity/Thresholds.kt`. The GnssLogger rules use GnssLogger's constants; `AGC_BELOW_BASELINE`, `POSITION_JUMP`, `NETWORK_MISMATCH` and the supporting C/N0 rules use ours, which are not yet calibrated on real phones. Chernihiv jamming episodes are the obvious calibration set.
 
 ### Galileo OSNMA
 

@@ -53,14 +53,24 @@ data class IntegrityReport(
 private class Series(private val capacity: Int) {
     val cn0 = ArrayDeque<Double>()
     val agc = ArrayDeque<Double>()
+    var agcOffsetDb: Double? = null
     var signals = 0
+    var currentCn0: Double? = null
 
-    fun push(cn0Value: Double, agcValue: Double, count: Int) {
-        cn0.addLast(cn0Value)
-        agc.addLast(agcValue)
-        while (cn0.size > capacity) cn0.removeFirst()
-        while (agc.size > capacity) agc.removeFirst()
-        signals = count
+    fun pushCn0(value: Double) {
+        cn0.addLast(value)
+        if (cn0.size > capacity) cn0.removeFirst()
+    }
+
+    fun pushAgc(levelDb: Double, normalizedStartDb: Double) {
+        if (agcOffsetDb == null) agcOffsetDb = levelDb - normalizedStartDb
+        agc.addLast(levelDb)
+        if (agc.size > capacity) agc.removeFirst()
+    }
+
+    fun restart() {
+        cn0.clear()
+        agc.clear()
     }
 }
 
@@ -79,7 +89,10 @@ class IntegrityDetector(
     private val series = linkedMapOf<BandKey, Series>()
     private val confirmations = mutableMapOf<Pair<Indicator, BandKey>, Int>()
     private val latches = mutableMapOf<Pair<Indicator, BandKey>, Latch>()
+    private var epochs = 0
     private var lastEpochMs: Long? = null
+    private var lastStatusMs: Long? = null
+    private var openSkyAtMs: Long? = null
     private var lastAgcMs: Long? = null
     private var lastFix: GnssFix? = null
     private var trustedFix: GnssFix? = null
@@ -101,24 +114,36 @@ class IntegrityDetector(
 
     fun onEpoch(epoch: GnssEpoch): IntegrityReport {
         val now = epoch.elapsedMs
+        if (lastEpochMs?.let { now - it > t.epochGapResetMs } == true) restartWindows()
         lastEpochMs = now
-        val signals = epoch.satellites.filter { it.cn0DbHz.isFinite() && it.cn0DbHz > 0 }
-        val cn0ByBand = signals.groupBy { it.bandKey }
+        epochs += 1
+        val signals = epoch.signals.filter { it.cn0DbHz.isFinite() && it.cn0DbHz > 0 }
+        val signalCounts = signals.groupingBy { it.bandKey }.eachCount()
+        val cn0ByBand = signals.groupBy({ it.bandKey }, { it.cn0DbHz })
+            .mapValues { (_, values) -> values.sortedDescending().take(t.strongestSignals).average() }
         val agcByBand = epoch.agc.filter { it.levelDb.isFinite() }
-            .groupBy { it.bandKey }
-            .mapValues { (_, readings) -> readings.map { it.levelDb }.average() }
+            .groupBy({ it.bandKey }, { it.levelDb })
+            .mapValues { (_, levels) -> levels.average() }
         if (agcByBand.isNotEmpty()) lastAgcMs = now
         for (key in cn0ByBand.keys + agcByBand.keys) series.getOrPut(key) { Series(t.recentEpochs + t.priorEpochs) }
         for ((key, band) in series) {
-            val strongest = cn0ByBand[key].orEmpty().map { it.cn0DbHz }.sortedDescending().take(t.strongestSignals)
-            band.push(if (strongest.isEmpty()) Double.NaN else strongest.average(), agcByBand[key] ?: Double.NaN,
-                cn0ByBand[key]?.size ?: 0)
+            band.signals = signalCounts[key] ?: 0
+            band.currentCn0 = cn0ByBand[key]
+            cn0ByBand[key]?.let(band::pushCn0)
+            agcByBand[key]?.let { band.pushAgc(it, t.agcNormalizedStartDb) }
         }
         for ((key, band) in series) checkBand(key, band, now)
-        updateSupporting(signals, now)
         val report = evaluate(now)
-        if (report.state == IntegrityState.OK) learnBaseline(agcByBand)
+        if (report.state == IntegrityState.OK) learnBaseline(agcByBand, cn0ByBand)
         return report
+    }
+
+    fun onSatelliteStatus(elapsedMs: Long, satellites: List<SatelliteSignal>): IntegrityReport {
+        lastStatusMs = elapsedMs
+        val signals = satellites.filter { it.cn0DbHz.isFinite() && it.cn0DbHz > 0 }
+        updateSupporting(signals, elapsedMs)
+        openSkyAtMs = if (isOpenSky(signals)) elapsedMs else null
+        return evaluate(elapsedMs)
     }
 
     fun onFix(fix: GnssFix): IntegrityReport {
@@ -145,32 +170,51 @@ class IntegrityDetector(
 
     fun report(nowElapsedMs: Long): IntegrityReport = evaluate(nowElapsedMs)
 
-    private fun windows(band: Series): Windows {
-        val recentCn0Values = band.cn0.takeLast(t.recentEpochs)
-        val recentCn0 = meanOf(recentCn0Values, t.minRecentSamples)
-            ?: if (recentCn0Values.size >= t.recentEpochs) 0.0 else null
-        return Windows(
-            recentCn0 = recentCn0,
-            priorCn0 = meanOf(band.cn0.dropLast(t.recentEpochs).takeLast(t.priorEpochs), t.minPriorSamples),
-            recentAgc = meanOf(band.agc.takeLast(t.recentEpochs), t.minRecentSamples),
-            priorAgc = meanOf(band.agc.dropLast(t.recentEpochs).takeLast(t.priorEpochs), t.minPriorSamples),
-        )
+    private fun restartWindows() {
+        epochs = 0
+        series.values.forEach(Series::restart)
+        confirmations.clear()
     }
+
+    private fun windows(band: Series) = Windows(
+        recentCn0 = band.cn0.takeLast(t.recentEpochs).averageOrNull(),
+        priorCn0 = band.cn0.dropLast(t.recentEpochs).takeLast(t.priorEpochs).averageOrNull(),
+        recentAgc = band.agc.takeLast(t.recentEpochs).averageOrNull(),
+        priorAgc = band.agc.dropLast(t.recentEpochs).takeLast(t.priorEpochs).averageOrNull(),
+    )
 
     private fun checkBand(key: BandKey, band: Series, now: Long) {
         val w = windows(band)
         if (w.recentAgc != null) recoverLatches(key, w.recentAgc, now)
-        val changes = w.recentAgc != null && w.priorAgc != null && w.recentCn0 != null && w.priorCn0 != null
-        val agcDrop = changes && w.recentAgc - w.priorAgc <= -t.agcDropDb
-        val cn0Change = if (changes) w.recentCn0 - w.priorCn0 else 0.0
-        val changeRecovery = (w.priorAgc ?: 0.0) - t.agcRecoveryDb
-        confirm(Indicator.AGC_CN0_DROP, key, agcDrop && cn0Change <= -t.cn0DropDb, changeRecovery)
-        confirm(Indicator.CN0_RISE_AGC_DROP, key, agcDrop && cn0Change >= t.cn0RiseDb, changeRecovery)
+        if (epochs >= t.warmupEpochs) checkChanges(key, band, w)
         val reference = baseline.usable(key, t.baselineMinSamples)
+        val weakSignals = band.currentCn0?.let { it < t.baselineWeakCn0DbHz } ?: true
         val belowBaseline = reference != null && w.recentAgc != null &&
-            w.recentAgc <= reference - t.baselineDropDb &&
-            (w.recentCn0 == null || w.recentCn0 < t.baselineWeakCn0DbHz)
+            w.recentAgc <= reference - t.baselineDropDb && weakSignals
         confirm(Indicator.AGC_BELOW_BASELINE, key, belowBaseline, (reference ?: 0.0) - t.baselineDropDb / 2)
+    }
+
+    private fun checkChanges(key: BandKey, band: Series, w: Windows) {
+        val offset = band.agcOffsetDb ?: return
+        val priorAgc = w.priorAgc ?: return
+        val agcChange = relativeChange(w.recentAgc?.minus(offset), priorAgc - offset) ?: return
+        val cn0Change = relativeChange(w.recentCn0, w.priorCn0) ?: return
+        if (agcChange >= -t.changeFraction) return
+        val recoverAboveDb = priorAgc - t.agcRecoveryDb
+        if (cn0Change < -t.changeFraction) latch(Indicator.AGC_CN0_DROP, key, recoverAboveDb)
+        if (cn0Change > t.changeFraction) latch(Indicator.CN0_RISE_AGC_DROP, key, recoverAboveDb)
+    }
+
+    private fun latch(indicator: Indicator, key: BandKey, recoverAboveDb: Double) {
+        latches.getOrPut(indicator to key) { Latch(indicator, recoverAboveDb) }
+    }
+
+    private fun isOpenSky(signals: List<SatelliteSignal>): Boolean {
+        val lineOfSight = signals
+            .filter { it.elevationDeg >= t.openSkyMinElevationDeg && it.cn0DbHz >= t.openSkyMinCn0DbHz }
+            .distinctBy { it.constellation to it.svid }
+        return lineOfSight.count { it.constellation == Constellation.GPS } >= t.openSkyMinGpsSatellites &&
+            lineOfSight.size >= t.openSkyMinSatellites
     }
 
     private fun recoverLatches(key: BandKey, recentAgc: Double, now: Long) {
@@ -206,15 +250,17 @@ class IntegrityDetector(
         supportingSinceMs = if (uniform && strong) supportingSinceMs ?: now else null
     }
 
-    private fun learnBaseline(agcByBand: Map<BandKey, Double>) {
+    private fun learnBaseline(agcByBand: Map<BandKey, Double>, cn0ByBand: Map<BandKey, Double>) {
         for ((key, level) in agcByBand) {
-            val strongest = series[key]?.cn0?.lastOrNull() ?: continue
+            val strongest = cn0ByBand[key] ?: continue
             if (strongest >= t.baselineCleanCn0DbHz) baseline.learn(key, level, t.baselineAlpha)
         }
     }
 
     private fun updateTime(fix: GnssFix) {
         val offset = fix.timeOffsetMs ?: return
+        val openSky = openSkyAtMs?.let { abs(fix.elapsedMs - it) <= t.openSkyMaxAgeMs } ?: false
+        if (!openSky) return
         if (offset > fix.timeToleranceMs) {
             timeBadFixes += 1
             timeGoodFixes = 0
@@ -272,7 +318,7 @@ class IntegrityDetector(
             if (uniform) add(Indicator.UNIFORM_CN0)
             if (strong) add(Indicator.STRONG_CN0)
         }
-        val lastData = listOfNotNull(lastEpochMs, lastFix?.elapsedMs).maxOrNull()
+        val lastData = listOfNotNull(lastEpochMs, lastStatusMs, lastFix?.elapsedMs).maxOrNull()
         val supportingConfirmed = supportingSinceMs?.let { now - it >= t.supportingHoldMs } ?: false
         val next = when {
             lastData == null || now - lastData > t.dataStaleMs -> IntegrityState.UNKNOWN
@@ -295,10 +341,10 @@ class IntegrityDetector(
     }
 }
 
-private fun meanOf(values: List<Double>, minSamples: Int): Double? {
-    val valid = values.filterNot { it.isNaN() }
-    return if (valid.size >= minSamples) valid.average() else null
-}
+private fun List<Double>.averageOrNull(): Double? = if (isEmpty()) null else average()
+
+private fun relativeChange(recent: Double?, prior: Double?): Double? =
+    if (recent == null || prior == null || prior <= 0.0) null else (recent - prior) / prior
 
 private fun standardDeviation(values: List<Double>): Double {
     val mean = values.average()

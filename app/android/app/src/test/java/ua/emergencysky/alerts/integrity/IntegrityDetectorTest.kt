@@ -19,7 +19,7 @@ private fun satellites(cn0: Double, count: Int = 10, spread: Boolean = true) = (
 
 private fun epoch(second: Int, cn0: Double?, agc: Double?, spread: Boolean = true) = GnssEpoch(
     second * 1000L,
-    cn0?.let { satellites(it, spread = spread) }.orEmpty(),
+    cn0?.let { satellites(it, spread = spread) }.orEmpty().map { SignalReading(it.constellation, it.carrierHz, it.cn0DbHz) },
     agc?.let { listOf(AgcReading(Constellation.GPS, L1_HZ, it)) }.orEmpty(),
 )
 
@@ -33,10 +33,16 @@ private class Run(val detector: IntegrityDetector = IntegrityDetector()) {
 
     fun step(seconds: Int, cn0: Double?, agc: Double?, at: LatLon? = CHERNIHIV, spread: Boolean = true): Run {
         repeat(seconds) {
+            cn0?.let { last = detector.onSatelliteStatus(second * 1000L, satellites(it, spread = spread)) }
             at?.let { last = detector.onFix(fix(second, it)) }
             last = detector.onEpoch(epoch(second, cn0, agc, spread))
             second += 1
         }
+        return this
+    }
+
+    fun pause(seconds: Int): Run {
+        second += seconds
         return this
     }
 }
@@ -72,7 +78,7 @@ class IntegrityDetectorTest {
 
     @Test
     fun strongerSignalsWithLowerGainIsSpoofing() {
-        val run = Run().step(60, 42.0, -2.0).step(15, 50.0, -9.0)
+        val run = Run().step(60, 42.0, -2.0).step(15, 54.0, -9.0)
         assertEquals(IntegrityState.SPOOFED, run.last.state)
         assertTrue(Indicator.CN0_RISE_AGC_DROP in run.last.indicators)
         assertEquals(CHERNIHIV, run.last.trustedFix?.position)
@@ -81,12 +87,58 @@ class IntegrityDetectorTest {
     @Test
     fun gnssTimeAwayFromNetworkTimeIsSpoofingAndClearsWhenItAgrees() {
         val detector = IntegrityDetector()
-        var report = detector.onEpoch(epoch(0, 45.0, null))
-        for (second in 1..3) report = detector.onFix(fix(second, timeOffsetMs = 5_000))
+        var report = detector.report(0)
+        for (second in 1..3) {
+            detector.onSatelliteStatus(second * 1000L, satellites(45.0))
+            report = detector.onFix(fix(second, timeOffsetMs = 5_000))
+        }
         assertEquals(IntegrityState.SPOOFED, report.state)
         assertTrue(Indicator.TIME_MISMATCH in report.indicators)
-        for (second in 4..6) report = detector.onFix(fix(second))
+        for (second in 4..6) {
+            detector.onSatelliteStatus(second * 1000L, satellites(45.0))
+            report = detector.onFix(fix(second))
+        }
         assertEquals(IntegrityState.OK, report.state)
+    }
+
+    @Test
+    fun timeIsComparedOnlyUnderOpenSky() {
+        val detector = IntegrityDetector()
+        var report = detector.report(0)
+        for (second in 1..5) {
+            detector.onSatelliteStatus(second * 1000L, satellites(45.0).map { it.copy(elevationDeg = 20.0) })
+            report = detector.onFix(fix(second, timeOffsetMs = 5_000))
+        }
+        assertTrue(Indicator.TIME_MISMATCH !in report.indicators)
+    }
+
+    @Test
+    fun losingEverySignalWhileTheGainDipsIsOnlyALostFix() {
+        val run = Run().step(60, 35.0, -2.0).step(30, null, -7.0, at = null)
+        assertEquals(IntegrityState.NO_FIX, run.last.state)
+        assertTrue(run.last.indicators.isEmpty())
+    }
+
+    @Test
+    fun dropsSmallerThanTwentyPercentAreNotJamming() {
+        val run = Run().step(60, 45.0, -2.0).step(30, 40.0, -5.0, at = null)
+        assertEquals(IntegrityState.NO_FIX, run.last.state)
+        assertTrue(run.last.indicators.isEmpty())
+    }
+
+    @Test
+    fun changeChecksStartAfterFifteenEpochs() {
+        val run = Run().step(5, 45.0, -2.0).step(9, 20.0, -12.0, at = null)
+        assertTrue(Indicator.AGC_CN0_DROP !in run.last.indicators)
+        run.step(1, 20.0, -12.0, at = null)
+        assertTrue(Indicator.AGC_CN0_DROP in run.last.indicators)
+    }
+
+    @Test
+    fun aGapLongerThanTenSecondsRestartsTheWindows() {
+        val run = Run().step(60, 45.0, -2.0).pause(11).step(20, 20.0, -12.0, at = null)
+        assertEquals(IntegrityState.NO_FIX, run.last.state)
+        assertTrue(run.last.indicators.isEmpty())
     }
 
     @Test

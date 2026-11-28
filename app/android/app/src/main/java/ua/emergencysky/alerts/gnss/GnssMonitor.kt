@@ -28,9 +28,8 @@ import ua.emergencysky.alerts.integrity.IntegrityDetector
 import ua.emergencysky.alerts.integrity.IntegrityReport
 import ua.emergencysky.alerts.integrity.NetworkFix
 import ua.emergencysky.alerts.integrity.SatelliteSignal
+import ua.emergencysky.alerts.integrity.SignalReading
 
-private const val AGC_MAX_AGE_MS = 2_000L
-private const val STATUS_SILENT_MS = 2_500L
 private const val NTP_TOLERANCE_MS = 1_000L
 private const val AUTO_TIME_TOLERANCE_MS = 10_000L
 private const val GNSS_INTERVAL_MS = 1_000L
@@ -58,17 +57,12 @@ class GnssMonitor(
 ) {
     private val locationManager = context.getSystemService(LocationManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var agc: List<AgcReading> = emptyList()
-    private var agcElapsedMs = 0L
-    private var statusElapsedMs: Long? = null
     private var gpsTimeAnchor: GpsTimeAnchor? = null
     private var timeCheckedAtMs: Long? = null
     private var pagesWithoutCheckedTime = 0
 
     private val statusCallback = object : GnssStatus.Callback() {
         override fun onSatelliteStatusChanged(status: GnssStatus) {
-            val now = SystemClock.elapsedRealtime()
-            statusElapsedMs = now
             val satellites = (0 until status.satelliteCount).map { index ->
                 SatelliteSignal(
                     constellation = Constellation.of(status.getConstellationType(index)),
@@ -79,18 +73,14 @@ class GnssMonitor(
                     usedInFix = status.usedInFix(index),
                 )
             }
-            val readings = if (now - agcElapsedMs <= AGC_MAX_AGE_MS) agc else emptyList()
-            onReport(detector.onEpoch(GnssEpoch(now, satellites, readings)))
+            onReport(detector.onSatelliteStatus(SystemClock.elapsedRealtime(), satellites))
         }
     }
 
     private val measurementsCallback = object : GnssMeasurementsEvent.Callback() {
         override fun onGnssMeasurementsReceived(event: GnssMeasurementsEvent) {
-            val now = SystemClock.elapsedRealtime()
-            agc = agcReadings(event)
-            agcElapsedMs = now
             event.clock.toGpsTimeAnchor()?.let { gpsTimeAnchor = it }
-            if (statusSilentAt(now)) onReport(detector.onEpoch(GnssEpoch(now, emptyList(), agc)))
+            onReport(detector.onEpoch(GnssEpoch(SystemClock.elapsedRealtime(), signalReadings(event), agcReadings(event))))
         }
     }
 
@@ -148,8 +138,6 @@ class GnssMonitor(
         locationManager.unregisterGnssMeasurementsCallback(measurementsCallback)
         if (osnmaFeeder != null) locationManager.unregisterGnssNavigationMessageCallback(navigationCallback)
     }
-
-    private fun statusSilentAt(now: Long): Boolean = statusElapsedMs?.let { now - it > STATUS_SILENT_MS } ?: true
 
     private fun onGalileoInav(message: GnssNavigationMessage) {
         val feeder = osnmaFeeder ?: return
@@ -225,6 +213,14 @@ private fun GnssClock.toGpsTimeAnchor(): GpsTimeAnchor? {
 
 private fun Location.isMockCompat(): Boolean =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) isMock else @Suppress("DEPRECATION") isFromMockProvider
+
+private fun signalReadings(event: GnssMeasurementsEvent): List<SignalReading> = event.measurements.map {
+    SignalReading(
+        Constellation.of(it.constellationType),
+        if (it.hasCarrierFrequencyHz()) it.carrierFrequencyHz.toDouble() else null,
+        it.cn0DbHz,
+    )
+}
 
 private fun agcReadings(event: GnssMeasurementsEvent): List<AgcReading> {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

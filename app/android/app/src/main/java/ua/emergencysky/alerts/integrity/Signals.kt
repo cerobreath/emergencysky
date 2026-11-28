@@ -69,7 +69,11 @@ data class AgcReading(val constellation: Constellation, val carrierHz: Double?, 
     val bandKey: BandKey get() = BandKey(constellation, bandOf(carrierHz))
 }
 
-data class GnssEpoch(val elapsedMs: Long, val satellites: List<SatelliteSignal>, val agc: List<AgcReading>)
+data class SignalReading(val constellation: Constellation, val carrierHz: Double?, val cn0DbHz: Double) {
+    val bandKey: BandKey get() = BandKey(constellation, bandOf(carrierHz))
+}
+
+data class GnssEpoch(val elapsedMs: Long, val signals: List<SignalReading>, val agc: List<AgcReading>)
 
 data class GnssFix(
     val elapsedMs: Long,
