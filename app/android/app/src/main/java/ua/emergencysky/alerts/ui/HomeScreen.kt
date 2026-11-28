@@ -220,7 +220,7 @@ private fun IntegrityCard(report: IntegrityReport, osnmaLine: String?) {
             Text(Texts.state(report.state), style = MaterialTheme.typography.titleMedium, color = color)
         }
         report.indicators.sortedBy { it.kind }.forEach { Text("• " + Texts.indicator(it), style = MaterialTheme.typography.bodyMedium) }
-        if (!report.agcAvailable) {
+        if (report.agcMissing) {
             Text("Телефон не віддає AGC: глушіння бачимо лише за втратою сигналу",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

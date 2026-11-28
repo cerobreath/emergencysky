@@ -30,6 +30,7 @@ import ua.emergencysky.alerts.integrity.NetworkFix
 import ua.emergencysky.alerts.integrity.SatelliteSignal
 
 private const val AGC_MAX_AGE_MS = 2_000L
+private const val STATUS_SILENT_MS = 2_500L
 private const val NTP_TOLERANCE_MS = 1_000L
 private const val AUTO_TIME_TOLERANCE_MS = 10_000L
 private const val GNSS_INTERVAL_MS = 1_000L
@@ -59,6 +60,7 @@ class GnssMonitor(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var agc: List<AgcReading> = emptyList()
     private var agcElapsedMs = 0L
+    private var statusElapsedMs: Long? = null
     private var gpsTimeAnchor: GpsTimeAnchor? = null
     private var timeCheckedAtMs: Long? = null
     private var pagesWithoutCheckedTime = 0
@@ -66,6 +68,7 @@ class GnssMonitor(
     private val statusCallback = object : GnssStatus.Callback() {
         override fun onSatelliteStatusChanged(status: GnssStatus) {
             val now = SystemClock.elapsedRealtime()
+            statusElapsedMs = now
             val satellites = (0 until status.satelliteCount).map { index ->
                 SatelliteSignal(
                     constellation = Constellation.of(status.getConstellationType(index)),
@@ -83,9 +86,11 @@ class GnssMonitor(
 
     private val measurementsCallback = object : GnssMeasurementsEvent.Callback() {
         override fun onGnssMeasurementsReceived(event: GnssMeasurementsEvent) {
+            val now = SystemClock.elapsedRealtime()
             agc = agcReadings(event)
-            agcElapsedMs = SystemClock.elapsedRealtime()
+            agcElapsedMs = now
             event.clock.toGpsTimeAnchor()?.let { gpsTimeAnchor = it }
+            if (statusSilentAt(now)) onReport(detector.onEpoch(GnssEpoch(now, emptyList(), agc)))
         }
     }
 
@@ -143,6 +148,8 @@ class GnssMonitor(
         locationManager.unregisterGnssMeasurementsCallback(measurementsCallback)
         if (osnmaFeeder != null) locationManager.unregisterGnssNavigationMessageCallback(navigationCallback)
     }
+
+    private fun statusSilentAt(now: Long): Boolean = statusElapsedMs?.let { now - it > STATUS_SILENT_MS } ?: true
 
     private fun onGalileoInav(message: GnssNavigationMessage) {
         val feeder = osnmaFeeder ?: return

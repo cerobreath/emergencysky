@@ -43,6 +43,7 @@ data class IntegrityReport(
     val osnma: OsnmaSummary? = null,
 ) {
     val interference: Boolean get() = state == IntegrityState.JAMMED || state == IntegrityState.SPOOFED
+    val agcMissing: Boolean get() = !agcAvailable && state != IntegrityState.UNKNOWN
 
     companion object {
         val INITIAL = IntegrityReport(IntegrityState.UNKNOWN, emptySet(), 0, null, null, emptyList(), false)

@@ -1,6 +1,7 @@
 package ua.emergencysky.alerts.integrity
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import ua.emergencysky.alerts.geo.LatLon
@@ -146,6 +147,21 @@ class IntegrityDetectorTest {
         run.step(10, 56.0, null, spread = false)
         assertEquals(IntegrityState.SPOOFED, run.last.state)
         assertTrue(Indicator.UNIFORM_CN0 in run.last.indicators && Indicator.STRONG_CN0 in run.last.indicators)
+    }
+
+    @Test
+    fun gainWithoutAnyTrackedSatelliteIsALostFixWithAgc() {
+        val run = Run().step(30, null, 6.0, at = null)
+        assertEquals(IntegrityState.NO_FIX, run.last.state)
+        assertTrue(run.last.agcAvailable)
+        assertFalse(run.last.agcMissing)
+        assertTrue(run.last.indicators.isEmpty())
+    }
+
+    @Test
+    fun agcIsMissingOnlyWhenSignalsArriveWithoutIt() {
+        assertFalse(IntegrityDetector().report(0).agcMissing)
+        assertTrue(Run().step(30, 45.0, null).last.agcMissing)
     }
 
     @Test
