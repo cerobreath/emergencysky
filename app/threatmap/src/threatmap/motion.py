@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import copy
 import json
 import math
 from dataclasses import dataclass
 
 from .geo import angle_diff, bearing_deg, dist_to_city_km, haversine_km
-from .models import TargetStatus
+from .models import TargetStatus, Valued
 from .tracker import Track
 
 KYIV_LATLON = (50.4501, 30.5234)
@@ -54,6 +55,21 @@ def _stated(t: Track, gaz) -> float | None:
         return None
     b, leg = bearing_deg(t.last.latlon, dest), _leg(t)
     return b if leg is None or angle_diff(leg, b) <= 90 else None
+
+
+def warning_view(t: Track, tax, gaz) -> Track:
+    if t.heading.known or not t.last:
+        return t
+    b = _stated(t, gaz)
+    dest = dest_latlon(t, gaz)
+    v = speed_for(t, tax)
+    if b is None or v is None or haversine_km(t.last.latlon, dest) > EST_DEST_MAX_KM:
+        return t
+    view = copy.copy(t)
+    view.heading = Valued(float(round(b)), "stated")
+    if not t.speed.known and not t.speed_stated.known:
+        view.speed = Valued(float(round(v)), "prior")
+    return view
 
 
 def course(t: Track, gaz) -> tuple[float | None, str]:

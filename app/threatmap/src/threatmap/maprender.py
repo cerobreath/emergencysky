@@ -614,9 +614,10 @@ def render(tracks: list[Track], now: int, threat_ids: set[int] | None = None, vi
             _text(d, pr(*q), "?", 40, ORIGIN_GRAY, True, "mm")
             side_pills.append((2, *pr(*exit_pt), f"{what} · з боку {ORIGIN_FROM[origin]}", ORIGIN_GRAY))
     cx, cy = pr(*CITY_LATLON)
-    _dotted_circle(img, (cx, cy), pr.km(NEAR_RING_KM), (255, 110, 130), 2.6 * SS, 15 * SS, fill_alpha=14,
-                   alpha=170)
-    if zone:
+    if not zone:
+        _dotted_circle(img, (cx, cy), pr.km(NEAR_RING_KM), (255, 110, 130), 2.6 * SS, 15 * SS, fill_alpha=14,
+                       alpha=170)
+    else:
         _dotted_polygon(img, [pr(lat, lon) for lat, lon in zone], RED, 3.2 * SS, 14 * SS, fill_alpha=46, alpha=230)
     placer = Placer()
     pills: list[tuple[int, float, float, str, tuple]] = []

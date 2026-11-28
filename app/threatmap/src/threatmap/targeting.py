@@ -15,8 +15,11 @@ from .delivery import DeliveryQueue
 from .models import TargetStatus
 from .learning.online import record_shadow
 from .learning.policy import policies
+from .gazetteer import default_gazetteer
 from .maprender import render
+from .motion import warning_view
 from .risk import PRIOR_ORDER, RiskModel, in_quiet_hours
+from .taxonomy import default_taxonomy
 from .warning import ellipse_polygon
 
 
@@ -49,7 +52,9 @@ class TargetedDelivery:
     def update(self, tracks, now: int, send_alerts: bool = True):
         subscribers = self.users.subscribers()
         champion, challenger = policies(self.store)
+        tax, gaz = default_taxonomy(), default_gazetteer()
         for track in tracks:
+            track = warning_view(track, tax, gaz)
             ended = track.closed or track.status == TargetStatus.LOST or now - track.updated_ts >= 20 * 60
             ellipse = self.model.ellipse(track) if track.last else None
             people = self.model.people_in_zone(ellipse) if ellipse else None

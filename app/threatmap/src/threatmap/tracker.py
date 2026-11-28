@@ -87,6 +87,14 @@ class Track:
         return v * max(0, now - self.last.ts) / 3600
 
 
+SUMMARY_SPREAD_KM = 20.0
+
+
+def _scattered(places) -> bool:
+    return any(haversine_km((a.lat, a.lon), (b.lat, b.lon)) > SUMMARY_SPREAD_KM
+               for a, b in itertools.combinations(places, 2))
+
+
 class Tracker:
     def __init__(self, tax: Taxonomy | None = None, start_id: int = 1):
         self.tax = tax or default_taxonomy()
@@ -128,9 +136,11 @@ class Tracker:
 
     def _position(self, obs: TargetObs):
         for role in (PlaceRole.AT, PlaceRole.VIA):
-            for p in obs.places_with(role):
-                if p.located:
-                    return p
+            located = [p for p in obs.places_with(role) if p.located]
+            if role == PlaceRole.AT and _scattered(located):
+                continue
+            if located:
+                return located[0]
         return None
 
     def _associate(self, msg: RawMessage, obs: TargetObs, n_targets: int) -> tuple[Track | None, str]:
