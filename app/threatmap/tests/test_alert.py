@@ -145,12 +145,12 @@ def test_other_cli_commands_are_delegated(monkeypatch):
     assert calls == [["render", "--help"]]
 
 
-def test_pipeline_preserves_alert_button_and_persists_text(now):
+def test_pipeline_sends_alert_without_galileo_button_and_persists_text(now):
     sender = RecordingSender()
     store = Store(":memory:")
     pipe = Pipeline(store, sender, policy=AlertPolicy(heading_to_city=True))
     asyncio.run(pipe.process(RawMessage("alpha", 1, now, "Шахед біля Ріпок курсом на Чернігів.")))
     assert len(sender.sent) == 1
-    assert sender.sent[0]["markup"]["inline_keyboard"][0][0]["text"] == "📡 Без інтернету (Galileo)"
+    assert sender.sent[0]["markup"] is None
     assert store.q("SELECT send FROM decisions WHERE send=1")[0]["send"] == 1
     assert store.q("SELECT text FROM sent WHERE kind='alert'")[0]["text"].startswith("🔴")

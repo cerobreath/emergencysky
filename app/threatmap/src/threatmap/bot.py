@@ -5,13 +5,11 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 import httpx
 
 from .users import User, chat_name
 from .delivery import RateLimiter
-from .warning import WarningText, camf, camf_fields
 
 log = logging.getLogger(__name__)
 NOT_MODIFIED = "message is not modified"
@@ -28,38 +26,6 @@ def menu_keyboard(admin: bool = False) -> dict:
 
 
 MAP_VIEWS = {"auto": "🔁 Авто", "oblast": "🗺 Область", "city": "🏙 Чернігів"}
-GALILEO_PREFIX = "galileo:"
-
-
-def warning_keyboard(event: dict | None) -> dict:
-    payload = "unknown"
-    if event is not None:
-        reference = int(datetime.fromisoformat(event["time"]).timestamp())
-        payload = f"{reference}:{event['data']['camf']['camf_hex']}"
-    return {"inline_keyboard": [[{"text": "📡 Без інтернету (Galileo)", "callback_data": GALILEO_PREFIX + payload}]]}
-
-
-def warning_markup(text: str, markup: dict | None = None) -> dict | None:
-    if not isinstance(text, WarningText):
-        return markup
-    buttons = warning_keyboard(text.warning)["inline_keyboard"]
-    return {**(markup or {}), "inline_keyboard": [*(markup or {}).get("inline_keyboard", []), *buttons]}
-
-
-def galileo_reply(callback_data: str) -> str:
-    if not callback_data.startswith(GALILEO_PREFIX):
-        raise ValueError("not a Galileo callback")
-    payload = callback_data[len(GALILEO_PREFIX):]
-    label = "симуляція доставки Galileo EWSS"
-    if payload == "unknown":
-        return f"{label}\nПозиція цілі невідома — CAMF недоступний."
-    reference, frame_hex = payload.split(":", 1)
-    if len(frame_hex) != 32:
-        raise ValueError("invalid CAMF frame length")
-    frame = bytes.fromhex(frame_hex)
-    decoded = camf.decode(frame, reference_utc=datetime.fromtimestamp(int(reference), UTC))
-    fields = json.dumps(camf_fields(decoded), ensure_ascii=False, indent=2)
-    return f"{label}\nCAMF (декодовано):\n{fields}\nCAMF (122 біти):\n{camf.to_bitstring(frame)}"
 
 
 def map_keyboard(view: str) -> dict:
@@ -132,7 +98,7 @@ class RecordingSender(Sender):
 
     async def send(self, text, reply_to=None, silent=False, markup=None, chat=None):
         self.sent.append({"text": text, "reply_to": reply_to, "silent": silent,
-                          "markup": warning_markup(text, markup), "edits": [], "chat": chat})
+                          "markup": markup, "edits": [], "chat": chat})
         self._record("send", chat, text)
         return len(self.sent)
 
@@ -143,21 +109,21 @@ class RecordingSender(Sender):
 
     async def send_photo(self, png, caption="", silent=True, markup=None, chat=None):
         self.sent.append({"text": caption, "photo": len(png), "png": png, "silent": silent,
-                          "markup": warning_markup(caption, markup), "edits": [], "chat": chat})
+                          "markup": markup, "edits": [], "chat": chat})
         self._record("send_photo", chat, caption)
         return len(self.sent)
 
     async def edit_photo(self, chat_msg_id, png, caption="", markup=None, chat=None):
         self.sent[chat_msg_id - 1]["edits"].append(caption)
         self.sent[chat_msg_id - 1]["png"] = png
-        self.sent[chat_msg_id - 1]["markup"] = warning_markup(caption, markup)
+        self.sent[chat_msg_id - 1]["markup"] = markup
         self._record("edit_photo", chat, caption)
         return True
 
     async def send_animation(self, animation, caption="", silent=True, markup=None, chat=None):
         animation = animation if isinstance(animation, Animation) else Animation(animation)
         self.sent.append({"text": caption, "animation": animation.mp4, "silent": silent,
-                          "markup": warning_markup(caption, markup), "edits": [], "chat": chat})
+                          "markup": markup, "edits": [], "chat": chat})
         self._record("send_animation", chat, caption)
         return len(self.sent)
 
@@ -166,13 +132,13 @@ class RecordingSender(Sender):
         message = self.sent[chat_msg_id - 1]
         message["animation"] = animation.mp4
         message["edits"].append(caption)
-        message["markup"] = warning_markup(caption, markup)
+        message["markup"] = markup
         self._record("edit_animation", chat, caption)
         return True
 
     async def edit_caption(self, chat_msg_id, text, markup=None, chat=None):
         self.sent[chat_msg_id - 1]["edits"].append(text)
-        self.sent[chat_msg_id - 1]["markup"] = warning_markup(text, markup)
+        self.sent[chat_msg_id - 1]["markup"] = markup
         self._record("edit_caption", chat, text)
         return True
 
@@ -279,11 +245,12 @@ class TelegramBot(Sender):
                 await asyncio.sleep(0.5 * (attempt + 1))
         return {}
 
-    async def send_photo(self, png, caption="", silent=True, markup=None, chat=None):
+    async def send_photo(self, png, caption="", silent=True, markup=None, chat=None, reply_to=None):
         photo = png if isinstance(png, Photo) else Photo(png)
-        markup = warning_markup(caption, markup)
         data = {"chat_id": str(chat or self.chat_id), "caption": caption[:1024],
                 "disable_notification": str(silent).lower()}
+        if reply_to:
+            data["reply_parameters"] = json.dumps({"message_id": reply_to, "allow_sending_without_reply": True})
         if markup:
             data["reply_markup"] = json.dumps(markup, ensure_ascii=False)
         files = {}
@@ -297,13 +264,11 @@ class TelegramBot(Sender):
 
     async def edit_caption(self, chat_msg_id, text, markup=None, chat=None):
         params = {"chat_id": chat or self.chat_id, "message_id": chat_msg_id, "caption": text[:1024]}
-        markup = warning_markup(text, markup)
         params["reply_markup"] = markup or {"inline_keyboard": []}
         return bool(await self._call("editMessageCaption", **params))
 
     async def edit_photo(self, chat_msg_id, png, caption="", markup=None, chat=None):
         photo = png if isinstance(png, Photo) else Photo(png)
-        markup = warning_markup(caption, markup)
         media = {"type": "photo", "media": photo.file_id or "attach://map", "caption": caption[:1024]}
         data = {"chat_id": str(chat or self.chat_id), "message_id": str(chat_msg_id),
                 "media": json.dumps(media, ensure_ascii=False)}
@@ -316,7 +281,6 @@ class TelegramBot(Sender):
 
     async def send_animation(self, animation, caption="", silent=True, markup=None, chat=None):
         animation = animation if isinstance(animation, Animation) else Animation(animation)
-        markup = warning_markup(caption, markup)
         data = {"chat_id": str(chat or self.chat_id), "caption": caption[:1024],
                 "disable_notification": str(silent).lower()}
         if markup:
@@ -332,7 +296,6 @@ class TelegramBot(Sender):
 
     async def edit_animation(self, chat_msg_id, animation, caption="", markup=None, chat=None):
         animation = animation if isinstance(animation, Animation) else Animation(animation)
-        markup = warning_markup(caption, markup)
         media = {"type": "animation", "media": animation.file_id or "attach://animation", "caption": caption[:1024]}
         data = {"chat_id": str(chat or self.chat_id), "message_id": str(chat_msg_id),
                 "media": json.dumps(media, ensure_ascii=False)}
@@ -348,7 +311,6 @@ class TelegramBot(Sender):
 
     async def send(self, text, reply_to=None, silent=False, markup=None, chat=None):
         params = {"chat_id": chat or self.chat_id, "text": text, "disable_notification": silent}
-        markup = warning_markup(text, markup)
         if markup:
             params["reply_markup"] = markup
         if reply_to:
@@ -424,16 +386,13 @@ class TelegramBot(Sender):
         msg = cq.get("message") or {}
         chat = msg.get("chat") or {}
         data = cq.get("data") or ""
-        galileo = data.startswith(GALILEO_PREFIX)
         subscription = data.startswith("sub:")
-        if "id" not in chat or (not galileo and not subscription and not on_button):
+        if "id" not in chat or (not subscription and not on_button):
             return
         user = users.join(chat["id"], chat_name(chat))
         text = ""
         try:
-            if galileo:
-                await self.send(galileo_reply(data), reply_to=msg["message_id"], silent=True, chat=user.chat_id)
-            elif subscription:
+            if subscription:
                 self.subscriptions = self.subscriptions or SubscriptionFlow(self, users)
                 await self.subscriptions.button(data, user)
             else:
