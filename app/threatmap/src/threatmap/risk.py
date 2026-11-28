@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import math
 from dataclasses import dataclass
 from datetime import datetime, time
@@ -22,6 +23,14 @@ from .warning import track_speed_kmh, warning_ellipse
 KYIV = ZoneInfo("Europe/Kyiv")
 PRIOR_ORDER = {"high": 0, "elevated": 1, "low": 2}
 SENSITIVITY_ORDER = {"direct": 0, "standard": 1, "sensitive": 2}
+
+
+def _oblast_rings(data_dir: Path) -> list | None:
+    path = data_dir / "oblast_boundary.json"
+    if not path.exists():
+        return None
+    boundary = json.loads(path.read_text(encoding="utf-8"))
+    return boundary["outer"] + boundary["inner"]
 
 
 def parse_quiet_time(value: str) -> time:
@@ -89,7 +98,7 @@ class RiskModel:
         self.offline_scale = offline_scale(self.data_dir)
         with (self.data_dir / "risk_prior_h3r7.csv").open(encoding="utf-8") as stream:
             self.prior = {row["h3"]: row for row in csv.DictReader(stream)}
-        self.population = PopulationGrid.load(self.data_dir / "ghsl_chernihiv_1km.npz")
+        self.population = PopulationGrid.load(self.data_dir / "ghsl_chernihiv_1km.npz", clip_rings=_oblast_rings(self.data_dir))
 
     @property
     def scale(self):

@@ -1,12 +1,27 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 from .geo import EARTH_R_KM
-from .warning import ellipse_polygon
+
+
+def inside_rings(latitude: np.ndarray, longitude: np.ndarray, rings: Sequence[Sequence[Sequence[float]]]) -> np.ndarray:
+    inside = np.zeros(latitude.shape, dtype=bool)
+    for ring in rings:
+        vertices = np.asarray(ring, dtype=float)
+        x1, y1 = vertices[:, 0], vertices[:, 1]
+        x2, y2 = np.roll(x1, -1), np.roll(y1, -1)
+        for ax, ay, bx, by in zip(x1, y1, x2, y2):
+            if ay == by:
+                continue
+            crosses = (ay > latitude) != (by > latitude)
+            x_at = ax + (latitude - ay) * (bx - ax) / (by - ay)
+            inside ^= crosses & (longitude < x_at)
+    return inside
 
 
 @dataclass
@@ -17,7 +32,7 @@ class PopulationGrid:
     bounds: tuple[float, float, float, float]
 
     @classmethod
-    def load(cls, path: Path) -> PopulationGrid | None:
+    def load(cls, path: Path, clip_rings: Sequence[Sequence[Sequence[float]]] | None = None) -> PopulationGrid | None:
         if not path.exists():
             return None
         with np.load(path, allow_pickle=False) as data:
@@ -26,12 +41,11 @@ class PopulationGrid:
             if population.shape != latitude.shape or not np.isfinite(population).all() or (population < 0).any():
                 raise ValueError("invalid population grid")
             occupied = population > 0
+            if clip_rings:
+                occupied &= inside_rings(latitude, longitude, clip_rings)
             return cls(latitude[occupied], longitude[occupied], population[occupied], tuple(data["bounds"]))
 
-    def people_in_zone(self, ellipse: dict) -> int | None:
-        west, south, east, north = self.bounds
-        if any(not south <= lat <= north or not west <= lon <= east for lat, lon in ellipse_polygon(ellipse, 128)):
-            return None
+    def people_in_zone(self, ellipse: dict) -> int:
         lat0 = np.radians(ellipse["latitude_deg"])
         lat = np.radians(self.latitude)
         delta = np.radians(self.longitude - ellipse["longitude_deg"])

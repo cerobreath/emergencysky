@@ -4,6 +4,8 @@ from datetime import datetime
 import h3
 import pytest
 
+from threatmap.population import PopulationGrid
+
 from threatmap.models import Valued
 from threatmap.risk import KYIV, address_eta, default_risk_model, ellipse_contains, in_quiet_hours, tier_allows
 from threatmap.users import User
@@ -103,9 +105,13 @@ def test_daytime_quiet_hours_and_missing_hours():
     assert not in_quiet_hours(user, timestamp)
 
 
-def test_ghsl_population_is_available_for_covered_ellipse_and_omitted_outside_raster(track):
+def test_ghsl_population_counts_only_the_oblast_part_of_the_zone(track):
     model = default_risk_model()
     ellipse = model.ellipse(track)
-    assert isinstance(model.people_in_zone(ellipse), int)
+    assert model.people_in_zone(ellipse) > 0
     ellipse["latitude_deg"] = 20
-    assert model.people_in_zone(ellipse) is None
+    assert model.people_in_zone(ellipse) == 0
+    border = dict(latitude_deg=52.3, longitude_deg=32.4, semi_major_km=40, semi_minor_km=25, bearing_deg=0)
+    clipped = model.people_in_zone(border)
+    unclipped = PopulationGrid.load(model.data_dir / "ghsl_chernihiv_1km.npz").people_in_zone(border)
+    assert 0 < clipped < unclipped
