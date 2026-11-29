@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.youtube.com/watch?v=KqfRZ9gl9b4"><b>▶ Watch the pitch video</b></a>
+  <a href="https://www.youtube.com/watch?v=GyTjbRwG1tM"><b>▶ Watch the pitch video</b></a>
 </p>
 
 ---
@@ -161,7 +161,7 @@ Then run `.venv/bin/threatmap run`, or `docker compose up -d bot` from [`infra/b
 ## Development
 
 ```bash
-cd app/threatmap && .venv/bin/pip install pytest && .venv/bin/python -m pytest -q
+cd app/threatmap && .venv/bin/pip install -e ".[model]" pytest && .venv/bin/python -m pytest -q
 cd ../camf && ../threatmap/.venv/bin/python -m pytest -q
 cd ../android && ./gradlew :app:testDebugUnitTest
 ```
